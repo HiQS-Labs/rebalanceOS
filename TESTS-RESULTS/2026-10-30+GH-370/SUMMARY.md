@@ -1,7 +1,7 @@
 # T3 capture verification
 
 Tracking: [GH-370](https://github.com/HiQS-Labs/rebalanceOS/issues/370).
-Plan: [capture contract](../../PROJECT/2-WORKING/GH-370-T3-CLIO-CAPTURE.md).
+Plan: [capture contract](../../PROJECT/3-COMPLETED/GH-370-T3-CLIO-CAPTURE.md).
 Base: `f0819314c078f58e9d51b6ccd698c76b700ec1cc`.
 Environment: macOS, Python 3.14; synthetic T3 sources and temporary CLIO homes.
 

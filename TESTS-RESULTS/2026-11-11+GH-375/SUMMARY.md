@@ -4,7 +4,7 @@
 |---|---|
 | Date | 2026-11-11 |
 | Tracking issue | [#375](https://github.com/HiQS-Labs/rebalanceOS/issues/375) |
-| Working doc | [GH-375-T3-CODE-SESSION-STORE.md](../../PROJECT/2-WORKING/GH-375-T3-CODE-SESSION-STORE.md) |
+| Working doc | [GH-375-T3-CODE-SESSION-STORE.md](../../PROJECT/3-COMPLETED/GH-375-T3-CODE-SESSION-STORE.md) |
 | Base | `development@70ccfc0` |
 | Code under test | `118653f` (implementation `218be7c` + dry-run test `560c4e0`) |
 | Plan QA | Codex relay, Approved r2/3 — [relay-system/2026-11-11/gh375-plan-codex.md](../../relay-system/2026-11-11/gh375-plan-codex.md) |
