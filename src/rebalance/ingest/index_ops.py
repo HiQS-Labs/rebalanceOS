@@ -1151,13 +1151,19 @@ def _refresh_github(
         sync_pushed_repos,
         upsert_github_activity,
     )
-    from rebalance.ingest.config import get_github_ignored_repos
+    from rebalance.ingest.config import (
+        get_github_ignored_repos,
+        get_github_sync_conditional_requests_enabled,
+        get_github_sync_metadata_max_age_hours,
+    )
     from rebalance.ingest.github_knowledge import sync_github_repo
     from rebalance.ingest.github_direct_commits import (
         capture_direct_commits,
         sync_direct_commit_documents,
     )
     from rebalance.ingest.github_commit_backfill import backfill_repos
+    from rebalance.ingest._http import prune_cutoff_iso
+    from rebalance.ingest.db.github_http_cache import GithubHttpCache
 
     # Auto-discovery: fetch /user/repos?sort=pushed and upsert into
     # github_pushed_repos BEFORE resolving target repos, so newly-pushed
@@ -1185,6 +1191,14 @@ def _refresh_github(
         logger.warning("Commit backfill encountered error, proceeding to authoritative metadata sync: %s", exc)
         backfill_results = []
 
+    # GH-373: the per-repo list calls are a fixed per-repo sweep that repeated in full on
+    # every refresh (637-705 requests over 88 repos, zero 304s). One cache per run turns
+    # them into conditional requests, and a young labels/milestones list is served without
+    # a request at all. A cache problem must never fail the refresh: the client degrades
+    # to a plain request on any cache error.
+    http_cache = GithubHttpCache(database_path) if get_github_sync_conditional_requests_enabled() else None
+    slow_metadata_max_age_seconds = get_github_sync_metadata_max_age_hours() * 3600
+
     repo_results: list[dict[str, Any]] = []
     for repo in target_repos:
         try:
@@ -1193,6 +1207,8 @@ def _refresh_github(
                 repo_full_name=repo,
                 token=token,
                 since_days=item_sync_days,
+                etag_cache=http_cache,
+                slow_metadata_max_age_seconds=slow_metadata_max_age_seconds,
             )
             repo_results.append(
                 {
@@ -1209,6 +1225,16 @@ def _refresh_github(
             )
         except Exception as e:
             repo_results.append({"repo": repo, "error": str(e)})
+
+    if http_cache is not None:
+        # Entries for repos that left the watched set would otherwise live forever.
+        try:
+            pruned = http_cache.prune_before(prune_cutoff_iso())
+        except Exception as exc:  # noqa: BLE001 — housekeeping never fails the refresh
+            logger.warning("GitHub HTTP cache prune skipped: %s", exc)
+            pruned = 0
+        if pruned:
+            logger.info("GitHub HTTP cache: pruned %d entries unused for 30 days", pruned)
 
     # External/watched repos: after their artifacts are synced above, reconcile a
     # whole-repo github_activity rollup so everyone's activity surfaces in the

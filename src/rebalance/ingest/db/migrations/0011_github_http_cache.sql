@@ -1,0 +1,23 @@
+-- 0011: conditional-request cache for the GitHub sync (GH-373; completes #62).
+--
+-- github_http_cache holds, per exact request URL, the ETag GitHub last returned with a
+-- response, the body it came with, and when GitHub last confirmed that body. The shared HTTP
+-- client sends the ETag as If-None-Match on the next sync; GitHub answers 304 when nothing
+-- changed, which costs no quota, and the client replays the stored body so every caller sees
+-- what it always saw. Only the repo root and its branches/labels/milestones/releases/pulls/
+-- issues list URLs are ever stored (time-varying `since=` URLs and per-item paths are not), so
+-- the table is bounded by the watched set. It is a derived cache of this index, written only
+-- by ingest/_http.py through db/github_http_cache.py, and safe to drop: the next sync refills it.
+--
+-- fetched_at is when GitHub last confirmed the body (a 200 or a 304). Additive + idempotent
+-- (IF NOT EXISTS). No BEGIN/COMMIT (the runner owns the transaction; see README.md).
+
+CREATE TABLE IF NOT EXISTS github_http_cache (
+    url        TEXT PRIMARY KEY,
+    etag       TEXT NOT NULL,
+    body       TEXT NOT NULL,
+    fetched_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_github_http_cache_fetched_at
+    ON github_http_cache (fetched_at);

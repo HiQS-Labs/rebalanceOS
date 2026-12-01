@@ -24,7 +24,7 @@ from rebalance.ingest.config import get_github_ignored_repos, normalize_github_r
 from rebalance.ingest.db import db_connection, ensure_github_schema, ensure_semantic_schema
 from rebalance.ingest.db import github as gh
 from rebalance.ingest.db import semantic as sem
-from rebalance.ingest._http import GITHUB_API, GitHubClient
+from rebalance.ingest._http import GITHUB_API, GitHubClient, HttpCacheStore
 from rebalance.ingest._job_guard import guarded_embedding
 from rebalance.ingest.embedder import (
     DEFAULT_MODEL as DEFAULT_EMBED_MODEL,
@@ -429,7 +429,16 @@ def sync_github_repo(
     *,
     since_days: int = DEFAULT_SYNC_DAYS,
     api_get_json: JsonFetcher | None = None,
+    etag_cache: HttpCacheStore | None = None,
+    slow_metadata_max_age_seconds: float = 0.0,
 ) -> GitHubKnowledgeSyncResult:
+    """Sync one repo's metadata, branches, labels, milestones, releases and recent items.
+
+    ``etag_cache`` turns the per-repo list calls into conditional requests (GH-373):
+    unchanged lists come back as a free 304 whose stored body is replayed, so what
+    this function stores is the same with or without a cache. ``slow_metadata_max_age_seconds``
+    additionally serves a young labels or milestones list with no request at all.
+    """
     normalized_repo = normalize_github_repo_name(repo_full_name)
     if normalized_repo in set(get_github_ignored_repos()):
         raise ValueError(f"GitHub repo is ignored: {normalized_repo}")
@@ -437,7 +446,11 @@ def sync_github_repo(
     start = time.monotonic()
     fetched_at = time_ops.now_iso()
     cutoff = _cutoff_iso(since_days)
-    client = GitHubClient(token)
+    client = GitHubClient(
+        token,
+        etag_cache=etag_cache,
+        slow_metadata_max_age_seconds=slow_metadata_max_age_seconds,
+    )
     api_get = api_get_json or client.get_json
     repo_base = f"{GITHUB_API}/repos/{repo_full_name}"
     repo_meta = api_get(repo_base)

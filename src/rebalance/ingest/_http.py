@@ -27,6 +27,13 @@ attempts (jittered, honoring ``Retry-After`` when present). 4xx other than
 429 are not retried. Default ``retries=3`` matches the CLAUDE.md "respect
 GitHub 5000/hr PAT limits; sleep/retry" guidance. Tests pass ``retries=1``
 to keep them deterministic.
+
+Conditional requests (GH-373, finishing #62): a client handed an ``etag_cache``
+stores the ETag of each cacheable list response and sends it back as
+``If-None-Match`` next time. GitHub's 304 costs no quota, and the client replays
+the stored body, so ``get_json`` returns exactly what a full response would have
+and no caller changes. Only URLs whose bytes repeat from run to run qualify —
+see :func:`is_conditional_cacheable`.
 """
 
 from __future__ import annotations
@@ -37,13 +44,16 @@ import json
 import logging
 import os
 import random
+import re
 import sys
 import threading
 import time
 import urllib.error
 import urllib.request
-from typing import Any, Callable
-from urllib.parse import urlencode, urlsplit
+from typing import Any, Callable, Protocol
+from urllib.parse import parse_qsl, urlencode, urlsplit
+
+from rebalance.lib import time_ops
 
 GITHUB_API = "https://api.github.com"
 USER_AGENT = "rebalance-os/0.30"
@@ -72,12 +82,104 @@ def _endpoint_path(url: str) -> str:
     return "/" + "/".join(part for part in parts if part)
 
 
+# --- Conditional requests (GH-373, finishing #62) ---------------------------------
+#
+# Only URLs whose bytes repeat from run to run can ever earn a 304. The per-repo lists do.
+# The issues list carries `since=<now>` at second precision and never repeats, and per-item
+# paths are asked once per change, so neither belongs in a cache keyed by exact URL: admitting
+# them would grow the table without ever producing a hit.
+_CACHEABLE_REPO_PATH = re.compile(r"^/repos/[^/]+/[^/]+(?:/(?:branches|labels|milestones|releases|pulls|issues))?$")
+# Lists that change rarely and have no hourly reader. A client configured with a max age
+# serves them from the cache without any request until that age passes, then revalidates.
+_SLOW_METADATA_SUFFIXES = ("/labels", "/milestones")
+# A body larger than this is fetched every time. List pages are tens of KB; the cap only
+# exists so one pathological response cannot bloat the cache.
+MAX_CACHEABLE_BODY_BYTES = 2 * 1024 * 1024
+# An entry nobody has asked for in this long belongs to a repo that left the watched set.
+CACHE_PRUNE_DAYS = 30
+
+_UNUSABLE = object()  # a cached body that cannot be replayed
+
+
+def is_conditional_cacheable(url: str) -> bool:
+    """True for the GitHub API's repo root and its list endpoints, when the URL has no ``since``."""
+    parts = urlsplit(url if url.startswith("http") else f"{GITHUB_API}{url}")
+    if parts.netloc != urlsplit(GITHUB_API).netloc:
+        return False
+    if _CACHEABLE_REPO_PATH.match(parts.path.rstrip("/")) is None:
+        return False
+    return not any(key == "since" for key, _ in parse_qsl(parts.query))
+
+
+def is_slow_metadata(url: str) -> bool:
+    """True for the lists eligible for max-age serving: labels and milestones."""
+    return (
+        urlsplit(url if url.startswith("http") else f"{GITHUB_API}{url}")
+        .path.rstrip("/")
+        .endswith(_SLOW_METADATA_SUFFIXES)
+    )
+
+
+def prune_cutoff_iso(days: int = CACHE_PRUNE_DAYS) -> str:
+    """The date before which cache entries are stale enough to drop."""
+    return time_ops.utc_date_days_ago(days)
+
+
+class HttpCacheStore(Protocol):
+    """What the client needs from a conditional-request store.
+
+    ``get`` returns ``(etag, body, fetched_at)`` for a URL or None. The SQLite
+    implementation is ``ingest/db/github_http_cache.py``.
+    """
+
+    def get(self, url: str) -> tuple[str, str, str] | None: ...
+
+    def put(self, url: str, etag: str, body: str, fetched_at: str) -> None: ...
+
+    def touch(self, url: str, fetched_at: str) -> None: ...
+
+
+def _replayable(body: str) -> Any:
+    """Parse a cached body, or ``_UNUSABLE`` if it cannot be replayed as a response."""
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        return _UNUSABLE
+    # GitHub's list and repo endpoints answer with an object or a list, never a bare null.
+    return _UNUSABLE if parsed is None else parsed
+
+
+def _age_seconds(fetched_at: str, now: Any) -> float:
+    fetched = time_ops.parse_utc_iso(fetched_at)
+    if fetched is None or now is None:
+        return float("inf")
+    return max(0.0, (now - fetched).total_seconds())
+
+
+def _used_delta_same_window(first: dict[str, str | int] | None, last: dict[str, str | int] | None) -> int | None:
+    """Change in GitHub's own ``x-ratelimit-used`` between two samples in one quota window.
+
+    None when either sample is missing, the two fall in different windows, or a value is not
+    numeric. This is the shared counter's movement — every client on the token — not one
+    job's spend; it exists so a reader can tell whether ``attempts`` undercounts.
+    """
+    if not first or not last:
+        return None
+    if not first.get("reset") or str(first["reset"]) != str(last.get("reset")):
+        return None
+    try:
+        return int(str(last["used"])) - int(str(first["used"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 class _RequestAttribution:
     """Thread-safe, process-local attribution shared by clients in one job."""
 
-    def __init__(self, job_label: str, run_id: str) -> None:
+    def __init__(self, job_label: str, run_id: str, *, emits: bool = True) -> None:
         self.job_label = job_label
         self.run_id = run_id
+        self._emits = emits
         self.endpoint_counts: Counter[str] = Counter()
         self.endpoint_attempt_counts: Counter[str] = Counter()
         self.logical_requests = 0
@@ -103,6 +205,25 @@ class _RequestAttribution:
         # remaining=0 this is what names the spender.
         self.remaining_min: int | None = None
         self.remaining_min_endpoint = ""
+        # Conditional requests (GH-373). `conditional_requests` is how many requests offered
+        # an ETag; `cache_hits` how many of those GitHub answered 304 (so the stored body was
+        # replayed); `cache_served_without_request` how many were answered from the cache
+        # with no request at all (slow metadata under its max age).
+        self.conditional_requests = 0
+        self.cache_hits = 0
+        self.cache_served_without_request = 0
+
+    def record_conditional(self) -> None:
+        with _ATTRIBUTION_LOCK:
+            self.conditional_requests += 1
+
+    def record_cache_hit(self) -> None:
+        with _ATTRIBUTION_LOCK:
+            self.cache_hits += 1
+
+    def record_cache_served(self) -> None:
+        with _ATTRIBUTION_LOCK:
+            self.cache_served_without_request += 1
 
     def record_request(self, url: str) -> None:
         with _ATTRIBUTION_LOCK:
@@ -169,6 +290,9 @@ class _RequestAttribution:
                 "logical_requests": self.logical_requests,
                 "attempts": self.attempts,
                 "not_modified_requests": self.not_modified_count,
+                "conditional_requests": self.conditional_requests,
+                "cache_hits": self.cache_hits,
+                "cache_served_without_request": self.cache_served_without_request,
                 "endpoint_counts": dict(sorted(self.endpoint_counts.items())),
                 "endpoint_attempt_counts": dict(sorted(self.endpoint_attempt_counts.items())),
                 "total_seconds": round(self.total_seconds, 3),
@@ -181,11 +305,19 @@ class _RequestAttribution:
                     "reset_epochs": sorted(self.rate_limit_reset_epochs),
                     "remaining_min": self.remaining_min,
                     "remaining_min_endpoint": self.remaining_min_endpoint,
+                    # GitHub's own counter moved this much between the first and last request
+                    # of the run, when both fell in one quota window. Every client on the
+                    # token contributes, so it is not this job's spend; it is what shows
+                    # whether `attempts` undercounts.
+                    "used_delta_same_window": _used_delta_same_window(self.rate_limit_first, self.rate_limit_last),
                 },
                 "rate_limit_note": "Header values are samples, not a per-job quota delta.",
+                "used_delta_note": "Shared counter across the run window (all clients on this token), not this job's spend.",
             }
 
     def emit_summary(self) -> None:
+        if not self._emits:
+            return
         with _ATTRIBUTION_LOCK:
             if not self.attempts or self._emitted_attempts == self.attempts:
                 return
@@ -291,6 +423,17 @@ class GitHubClient:
     run_id:
         Correlation id for the job. Defaults to ``REBALANCE_GITHUB_RUN_ID`` or
         a process-scoped id. Clients sharing these values share one counter.
+    etag_cache:
+        Optional :class:`HttpCacheStore`. When set, ``get_json`` sends stored
+        ETags as ``If-None-Match`` for cacheable URLs and replays the stored body
+        on a 304 (GH-373). ``get`` and ``get_with_headers`` never use it: their
+        callers branch on the status code and read live headers.
+    slow_metadata_max_age_seconds:
+        When positive, a cached labels or milestones list younger than this is
+        served with no request at all. Default 0: always revalidate.
+    record_requests:
+        Set False for a client whose requests should not be counted or summarised
+        (a command whose only call is the free ``/rate_limit`` endpoint).
     """
 
     def __init__(
@@ -303,6 +446,9 @@ class GitHubClient:
         user_agent: str = USER_AGENT,
         job_label: str | None = None,
         run_id: str | None = None,
+        etag_cache: HttpCacheStore | None = None,
+        slow_metadata_max_age_seconds: float = 0.0,
+        record_requests: bool = True,
     ) -> None:
         self.token = token
         self.timeout = timeout
@@ -311,10 +457,18 @@ class GitHubClient:
         self._user_agent = user_agent
         self.job_label = job_label or os.environ.get("REBALANCE_GITHUB_JOB_LABEL", "github-api")
         self.run_id = run_id or os.environ.get("REBALANCE_GITHUB_RUN_ID", _PROCESS_RUN_ID)
+        self._etag_cache = etag_cache
+        self._slow_metadata_max_age_seconds = max(0.0, float(slow_metadata_max_age_seconds))
         # This is deliberately run-scoped rather than client-scoped: legacy
         # github_scan._get() creates a client per request, and must still be
         # represented in one job total.
-        self._attribution = _job_attribution(self.job_label, self.run_id)
+        if record_requests:
+            self._attribution = _job_attribution(self.job_label, self.run_id)
+        else:
+            # Counted nowhere and never emitted: an unregistered attribution is never
+            # reached by the atexit summary, which walks the registry, and it refuses
+            # to emit on request too.
+            self._attribution = _RequestAttribution(self.job_label, self.run_id, emits=False)
 
     def headers(self, etag: str | None = None) -> dict[str, str]:
         headers = {
@@ -333,6 +487,10 @@ class GitHubClient:
         last_body = ""
         last_headers: dict[str, str] = {}
         self._attribution.record_request(url)
+        if etag:
+            # Counted once per logical request, not per retry: it describes what was
+            # offered to GitHub, and a retried offer is the same offer.
+            self._attribution.record_conditional()
         for attempt in range(self.retries):
             self._attribution.record_attempt(url)
             req = urllib.request.Request(url, headers=self.headers(etag=etag))
@@ -347,7 +505,9 @@ class GitHubClient:
                     response_headers = {k.lower(): v for k, v in resp.headers.items()}
                     self._attribution.record_latency(url, time.monotonic() - started)
                     self._attribution.record_headers(resp.status, attempt + 1, response_headers, url)
-                    return resp.status, parsed, response_headers, ""
+                    # The raw body rides along so a caller with a cache can store the exact
+                    # bytes the ETag was issued for.
+                    return resp.status, parsed, response_headers, body
             except urllib.error.HTTPError as exc:
                 self._attribution.record_latency(url, time.monotonic() - started)
                 last_status = exc.code
@@ -411,20 +571,68 @@ class GitHubClient:
     def get_json(self, path_or_url: str) -> Any:
         """Return parsed JSON or raise :class:`GitHubHTTPError`.
 
-        Provides the GitHub knowledge sync's former JSON GET behavior.
+        Provides the GitHub knowledge sync's former JSON GET behavior. With an
+        ``etag_cache`` and a cacheable URL this is a conditional request whose
+        304 replays the stored body, so the result is the same either way.
         """
         url = path_or_url if path_or_url.startswith("http") else f"{GITHUB_API}{path_or_url}"
+        if self._etag_cache is not None and is_conditional_cacheable(url):
+            return self._get_json_cached(url, self._etag_cache)
         status, data, headers, body = self._request(url)
+        return self._json_or_raise(url, status, data, headers, body)
+
+    def _get_json_cached(self, url: str, cache: HttpCacheStore) -> Any:
+        """:meth:`get_json` for a cacheable URL: offer the stored ETag, replay on 304."""
+        now = time_ops.now_iso()
+        entry = self._cache_call(cache.get, url)
+        slow = self._slow_metadata_max_age_seconds > 0 and is_slow_metadata(url)
+        if (
+            entry is not None
+            and slow
+            and _age_seconds(entry[2], time_ops.now_utc()) < self._slow_metadata_max_age_seconds
+        ):
+            served = _replayable(entry[1])
+            if served is not _UNUSABLE:
+                self._attribution.record_cache_served()
+                return served
+
+        status, data, headers, body = self._request(url, etag=entry[0] if entry is not None else None)
+        if status == 304:
+            replayed = _replayable(entry[1]) if entry is not None else _UNUSABLE
+            if replayed is not _UNUSABLE:
+                self._attribution.record_cache_hit()
+                if slow:
+                    self._cache_call(cache.touch, url, now)
+                return replayed
+            # GitHub confirmed an ETag for a body we cannot replay. Never surface the
+            # 304: ask once more, plainly, and store what comes back.
+            status, data, headers, body = self._request(url)
+        if 200 <= status < 300:
+            etag = headers.get("etag") or ""
+            # Characters never outnumber bytes, so the cheap check comes first.
+            if etag and len(body) <= MAX_CACHEABLE_BODY_BYTES and len(body.encode()) <= MAX_CACHEABLE_BODY_BYTES:
+                self._cache_call(cache.put, url, etag, body, now)
+        return self._json_or_raise(url, status, data, headers, body)
+
+    def _json_or_raise(self, url: str, status: int, data: Any, headers: dict[str, str], body: str) -> Any:
         if 200 <= status < 300:
             return data
-        rate_limit = _is_rate_limit(status, headers)
         raise GitHubHTTPError(
             f"GitHub API request failed: {status} {url}",
             status=status,
             url=url,
             body=body,
-            is_rate_limit=rate_limit,
+            is_rate_limit=_is_rate_limit(status, headers),
         )
+
+    @staticmethod
+    def _cache_call(fn: Callable[..., Any], *args: Any) -> Any:
+        """Call the cache and swallow any failure: the cache is an optimisation, never a dependency."""
+        try:
+            return fn(*args)
+        except Exception:  # noqa: BLE001 — a broken cache must degrade to a plain request
+            logger.warning("GitHub HTTP cache %s failed; making a plain request", getattr(fn, "__name__", "call"))
+            return None
 
     @staticmethod
     def build_url(base_url: str, **params: Any) -> str:
