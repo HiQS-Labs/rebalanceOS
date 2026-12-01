@@ -1,8 +1,9 @@
-HEAD=00b55284b42a8f6e762c6cd25106df258851f678
+HEAD=196fc3b211eb77323cf810dba3ec101c8e2529a2
 branch=feat/rebalanceOS-gh373-github-sync-quota-2026-11-30
-tracked_dirty=2
+tracked_dirty=1   (the plan doc: four wording corrections, committed together with this folder; every other change since 196fc3b is a new file under this folder)
 core.bare=false
 origin=https://github.com/HiQS-Labs/rebalanceOS.git
 merge-base with origin/development=3d697466dbf0520c76146608787c0937e6275c0a
 python=Python 3.12.13 Darwin 24.6.0 arm64
 gh=gh version 2.96.0 (2026-07-02)
+captured=2026-12-01T01:23:28Z, before staging

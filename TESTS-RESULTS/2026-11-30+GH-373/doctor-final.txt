@@ -1,0 +1,94 @@
+START 2026-12-01T01:18:49Z HEAD=196fc3b (+ uncommitted: the plan doc's wording corrections and the campaign files being added)
+$ REBALANCE_NO_KEYRING=1 REBALANCE_SECRET_STORE_DIR=<tmp> REBALANCE_AUTH_LOG_DIR=<tmp> rebalance doctor --json
+# Same invocation as doctor.txt, which kept only an excerpt of the output. This receipt lists every
+# check's name, status, severity and disposition, and the detail of each check that is not ok. Device nicknames are shown as <device n>; one
+# check's detail, a digest of other repositories' commits and issues, is omitted and its length given.
+# A plain run blocks in SecItemCopyMatching: macOS shows a keychain access prompt a headless session
+# cannot answer, so checks that need the keychain are outside both receipts.
+rc=1 elapsed=81s
+checks=53
+ok       warning  ok       database
+warning  warning  problem  github token   <-- not ok
+         detail: token only reachable via gh-cli — launchd jobs will fail
+         hint:   run `rebalance config set-github-token` to persist it
+ok       warning  ok       secret permissions
+ok       warning  ok       repo-local secrets
+warning  warning  suppressed vault   <-- not ok
+         detail: no vault path configured
+         hint:   run `rebalance config set-vault-path`
+ok       warning  ok       local repos
+ok       warning  ok       rebalance shim
+ok       warning  ok       schema
+ok       warning  ok       projects
+ok       notice   notice   github data
+ok       notice   notice   sleuth data
+ok       notice   notice   calendar data
+ok       notice   notice   email data
+warning  warning  problem  deep work   <-- not ok
+         detail: (1377 characters naming other repositories, their commits and open issues; omitted from this receipt)
+         hint:   
+ok       notice   notice   orphaned vectors:github
+ok       notice   notice   orphaned vectors:semantic
+ok       notice   notice   embedding backlog
+ok       notice   notice   database size
+warning  warning  suppressed sleuth   <-- not ok
+         detail: no Sleuth Web API credentials configured
+         hint:   run `rebalance config set-sleuth` (keyring + launchd-reachable config), or create the sleuth-web-api env file — without it the Slack-reminders sync fails every run
+warning  warning  problem  slack users   <-- not ok
+         detail: Sleuth reminders are indexed but Slack user lookup cache is missing (<clone>/temp/slack_users.json)
+         hint:   refresh Sleuth data or configure a Slack bot token so names can be resolved
+ok       warning  ok       apple reminders
+ok       warning  ok       t3 code activity
+ok       warning  ok       gmail
+ok       warning  ok       calendar
+ok       warning  ok       figma
+warning  warning  problem  commit coverage   <-- not ok
+         detail: local repo scanning is off (set local_repo_roots) — 89 repos not checked
+         hint:   Configure checkout roots with `rebalance config set-local-repo-roots <path>` to enable coverage checks.
+ok       warning  ok       xyz pin
+warning  warning  problem  pulse   <-- not ok
+         detail: pulse config missing keys: github_login, pulse_target_path
+         hint:   rebalance config set-pulse --github-login <login> --target-path <this Mac's pulse clone>
+warning  warning  problem  pulse fleet   <-- not ok
+         detail: this Mac is not enrolled in fleet mode
+         hint:   preview: rebalance config fleet-enroll — apply only after the SOP per-Mac checks
+ok       notice   notice   job-guard
+ok       warning  ok       fleet:<device 1>
+ok       notice   notice   fleet:<device 2>
+ok       notice   notice   fleet:<device 3>
+ok       warning  ok       fleet:<device 4>
+ok       notice   notice   launchd:pulse-sync
+ok       notice   notice   launchd:health-check-triage
+ok       notice   notice   launchd:github-sync
+ok       notice   notice   launchd:pulse-warning-watch
+ok       notice   notice   launchd:obsidian-vault-embeddings
+ok       notice   notice   launchd:pulse-server
+error    error    problem  launchd:hiqs-digest   <-- not ok
+         detail: last run exited with status 1
+         hint:   run `bash scripts/stack.sh verify` first to rule out runtime/configuration failures, then inspect temp/logs/ for this job's error output. This status is sticky: launchctl keeps it until launchd reruns the job, so running the wrapper by hand will not clear it — after fixing the cause, use `launchctl kickstart -k gui/$(id -u)/com.rebalance-os.hiqs-digest`
+ok       notice   notice   launchd:daily-synthesis
+ok       notice   notice   launchd:daily-work-synthesis
+warning  warning  problem  launchd:daily-sync   <-- not ok
+         detail: launchctl status 0 is stale/unknown: no recent structured daily-sync run
+         hint:   inspect temp/logs/daily_sync_*.log or run `bash scripts/daily_sync.sh`
+ok       notice   notice   launchd:pulse-web-sync
+ok       notice   notice   launchd:health-check
+ok       notice   notice   launchd:obsidian-rollover
+ok       notice   notice   scheduler runtime interpreter
+ok       warning  ok       scheduler checkout
+ok       warning  ok       diagnostics: auth log
+ok       warning  ok       diagnostics: fleet check-in
+ok       warning  ok       diagnostics: repo probes
+ok       warning  ok       diagnostics: health reporter
+top-level generated_at: "2026-12-01T01:20:10+00:00"
+top-level verdict: "error"
+top-level exit_code: 1
+top-level summary: "1 error \u00b7 7 warnings \u00b7 23 notices"
+top-level signal_health_degraded: {"figma": "last refresh advanced 173d ago (window 7d)"}
+stderr/stdout warning:   "summary": "1 error \u00b7 7 warnings \u00b7 23 notices",
+stderr/stdout warning:       "severity": "warning",
+stderr/stdout warning:       "status": "warning",
+stderr/stdout warning:       "severity": "warning",
+stderr/stdout warning:       "severity": "warning",
+stderr/stdout warning:       "severity": "warning",
+END 2026-12-01T01:20:10Z

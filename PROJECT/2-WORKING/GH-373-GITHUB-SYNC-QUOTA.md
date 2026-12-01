@@ -70,8 +70,10 @@ Adjacent work, and why extending it does not cover this:
 
 ## Observed
 
-All times UTC, 2026-11-30, on the device that reported the issue. Raw records are retained in
-`TESTS-RESULTS/2026-11-30+GH-373/` (`job-runs.jsonl`, `quota-samples.jsonl`).
+Times are the reporting device's own clock (UTC−8 on that date), 2026-11-30, so the runs are
+14:45–23:45 UTC. Raw records are retained in `TESTS-RESULTS/2026-11-30+GH-373/`
+(`job-runs.jsonl`, `quota-samples.jsonl`); the campaign's `SUMMARY.md` recomputes every number
+below from them.
 
 **Every hourly run has the same shape.** From the job's own `github_http_job_summary` lines:
 
@@ -87,7 +89,7 @@ All times UTC, 2026-11-30, on the device that reported the issue. Raw records ar
 
 **Where the calls go** (the last run): seven per-repo list calls are 626 of 696 (90%):
 `/branches` 97, `/issues` 91, `/pulls` 89, repo root 88, `/labels` 87, `/milestones` 87,
-`/releases` 87. Per-item detail is 61; identity and events calls are 6.
+`/releases` 87. Per-item detail is 64; identity and events calls are 6.
 
 **The shared counter moves about twice as far as this job's own count.** The job's summary also
 keeps GitHub's `x-ratelimit-used` at its first and last request. Across each run's HTTP phase:
@@ -281,8 +283,10 @@ minutes earlier (`spike-attempt-1.jsonl`) was INCONCLUSIVE for the right reason:
 were 304 with matching validators, but other clients moved the counter by 8 during the two
 seconds of the spike. That run also showed the one-second reset skew, which is why the window
 rule tolerates a few seconds. The credential came from the device's secret store with the
-keychain bypassed for a headless run; it is the same account the scheduled jobs use, but the
-tokens were not compared.
+keychain bypassed for a headless run. A later check (`credential-check.txt`) confirms the
+account: that credential's `GET /user` returns the same login the scheduled job's own log
+records for every run. The token values were not compared; the keychain cannot be read
+headless.
 
 ## Acceptance (falsifiable)
 
@@ -299,7 +303,7 @@ Each criterion names how it fails. Tests are written first and shown red.
 | A7 | With the key at N, the hourly shape sleeps N×60 s **after** the local token lookup and before the first GitHub request. No sleep when the key is unset or 0, on a dry run, with GitHub out of scope, without `artifact_sync_days`, or when the token is missing. Values clamp to 0–30; non-numeric falls back to 0. | Orchestrator and config tests with `time.sleep` patched and the steps recorded in order. |
 | A8 | `rebalance github-quota-log` appends one JSON line per sample with `ts` and the `core`, `graphql`, `search` blocks; `--count` and `--interval` are honoured; the first sample is on stdout while the command still waits for the second; a missing token exits 2; a GitHub failure exits 1; a fresh interpreter that runs the command prints no job-summary line at exit. | CLI tests; streaming and exit are observed in subprocesses. |
 | A9 | Migration 0011 creates `github_http_cache` on a fresh database and from version 10, and a second run is a no-op. | Migration test in the GH-375 pattern. |
-| A10 | Root suite green; `ruff check` and `ruff format --check` clean; `mypy src/` clean; the five ratchets unchanged. | Gate receipts in the campaign folder. |
+| A10 | Root suite green apart from four failures that predate this branch and are macOS-only: `tests/test_daily_issue_status.py` calls `os.waitid`, which macOS CPython does not have (`9fd0d49`, 2026-09-22); the same four pass on CI's Ubuntu. `ruff check` and `ruff format --check` clean; `mypy src/` clean; the five ratchets unchanged. | Gate receipts in the campaign folder: the base run, the branch run and the cause of the four (`root-tests-baseline.txt`, `root-tests.txt`, `root-tests-failures.txt`). |
 | A11 | The Phase 0 spike classifies **PASS** against the live API, and its classifier gives PASS only for the frozen experiment's clean trace, FAIL only for an unusable validator, and INCONCLUSIVE for every tampering, including one that is well-formed but is not that experiment. | `spike.jsonl` and `spike.txt` in the campaign folder; classifier tests. |
 | A12 | After deployment, the second scheduled run reports `conditional_requests` in the hundreds with `not_modified_requests` as the majority, and stored row counts unchanged. | **Deployment check**, recorded on the PR after rollout; not a pre-merge gate. |
 | A13 | Every command written in this document runs, and the rollback commands restore the defaults. | A test finds this document in `2-WORKING` or `3-COMPLETED` (so the post-merge move does not break it), extracts its commands and invokes them. |
