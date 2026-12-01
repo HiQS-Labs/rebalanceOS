@@ -456,6 +456,12 @@ def _plan_doc() -> Path:
     pytest.fail("the GH-373 plan doc is in neither 2-WORKING nor 3-COMPLETED")
 
 
+def _as_displayed(output: str) -> str:
+    """Output with its colour codes removed. With colour on and no TERM set, as on the hosted
+    runner, the help renders an option name as two coloured runs with a code between its dashes."""
+    return re.sub(r"\x1b\[[0-9;]*m", "", output)
+
+
 def test_every_command_in_the_plan_doc_runs(monkeypatch, tmp_path: Path) -> None:
     _config(monkeypatch, tmp_path)
     _quota_log_env(monkeypatch, tmp_path)
@@ -469,7 +475,7 @@ def test_every_command_in_the_plan_doc_runs(monkeypatch, tmp_path: Path) -> None
         args = command.split()[1:]
         if args[0] == "github-quota-log":
             # An open-ended run would never return; check its options against the command's help.
-            help_text = runner.invoke(app, ["github-quota-log", "--help"]).output
+            help_text = _as_displayed(runner.invoke(app, ["github-quota-log", "--help"]).output)
             for option in re.findall(r"--[a-z-]+", command):
                 assert option in help_text, (command, option)
             continue

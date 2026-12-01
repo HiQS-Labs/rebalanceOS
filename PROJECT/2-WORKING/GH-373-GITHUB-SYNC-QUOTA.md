@@ -338,10 +338,12 @@ the runtime checkout with `PYTHONPATH` pointing at its `src/`, so a fast-forward
 2. **Merge** to `development` (squash). In the same move, move this doc to
    `PROJECT/3-COMPLETED` (the runbook test looks in both places, so nothing breaks) and mark
    the ledger row Completed, as the repo does after a merge.
-3. **On each device's runtime checkout:** `git pull --ff-only origin development`, then
-   `bash scripts/stack.sh status` to confirm the job is still bound to that checkout. No new
-   dependencies were added, so the virtualenv needs nothing. Run the commands below from that
-   same checkout, so they use its settings file.
+3. **On each device's runtime checkout:** `git pull --ff-only origin development`, then confirm
+   the new code is what runs there: `rebalance version` prints 0.108.0, `bash scripts/stack.sh
+   status` still shows the job bound to that checkout, and `bash scripts/stack.sh drift` exits 0.
+   No new dependencies were added, so the virtualenv needs nothing. Settings are stored per
+   checkout, in its `temp/rbos.config`, so every `rebalance` command below means that checkout's
+   own `.venv/bin/rebalance`: a value set from any other checkout never reaches the job.
 4. **First refresh after the pull** (whichever runs first: a scheduled job or a manual one; any
    non-dry orchestrated refresh): it applies migration 0011 before its collectors run. The
    first GitHub pass fills the cache as each list answers. Expect `attempts` in line with today

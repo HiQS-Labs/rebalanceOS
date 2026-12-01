@@ -1,9 +1,10 @@
 # GH-373 campaign: what the hourly GitHub sync spends, and whether a conditional request is free
 
-Issue: https://github.com/HiQS-Labs/rebalanceOS/issues/373 (completes #62) · Plan: `PROJECT/2-WORKING/GH-373-GITHUB-SYNC-QUOTA.md`, which moves to `PROJECT/3-COMPLETED` on merge (named, not linked, so that move cannot break this file) · Base `3d69746` · Code `196fc3b` · Ran 2026-11-30 20:40Z to 2026-12-01 01:25Z (about 4 h 45 min)
+Issue: https://github.com/HiQS-Labs/rebalanceOS/issues/373 (completes #62) · Plan: `PROJECT/2-WORKING/GH-373-GITHUB-SYNC-QUOTA.md`, which moves to `PROJECT/3-COMPLETED` on merge (named, not linked, so that move cannot break this file) · Base `3d69746` · Code `196fc3b` · Ran 2026-11-30 20:40Z to 2026-12-01 01:45Z (about 5 hours)
 
-The commit that publishes this folder changes nothing else: it adds files here and four wording
-corrections to the plan doc. `git diff --stat 196fc3b..HEAD` on the PR head shows that.
+`196fc3b` is the head most receipts were taken at. After it this branch changed only files in
+this folder, the plan doc's wording and its deployment step 3, and one assertion in the runbook
+test (`ci-fix.txt`); `git diff --stat 196fc3b..HEAD` on the PR head shows that.
 
 **Systems under test.** For the baseline, the hourly `com.rebalance-os.github-sync` job as it
 ran on one device on 2026-11-30 (that device's runtime checkout, `6672892`), read from the job's
@@ -25,9 +26,10 @@ as it ran, `qa/` the three review transcripts verbatim.
 | Did the spike share the job's quota pool? | **Yes.** The spike's credential authenticates as the account the job's own log records for all 11 of its validations that day | `credential-check.txt` |
 | Were the tests written first? | Five red-first blocks. Each new or extended test file failed before the fix it pins and passed after | `red-first.txt` |
 | Do the tests constrain? | 13 deliberate breaks in the source, **13 killed**, each by a named test. Tracked files byte-identical after restore | `mutation-witnesses.txt` |
-| Full root lane | Base `3d69746`: 5 failed, 2,837 passed. Branch `196fc3b`: **4 failed, 2,973 passed**, 20 skipped, 171 subtests. The 4 are macOS-only and predate the branch (`os.waitid`); the base's fifth failure, three broken campaign links, is repaired here. 135 more tests than the base | `root-tests-baseline.txt`, `root-tests.txt`, `root-tests-failures.txt` |
+| Full root lane | Base `3d69746`: 5 failed, 2,837 passed. Branch `196fc3b`: **4 failed, 2,973 passed**, 20 skipped, 171 subtests. The 4 are macOS-only and predate the branch (`os.waitid`); the base's fifth failure, three broken campaign links, is repaired here. 135 more tests than the base. On the final tree, after the runbook test's fix: the same 4 failed, 2,973 passed | `root-tests-baseline.txt`, `root-tests.txt`, `root-tests-failures.txt`, `root-tests-final.txt` |
+| Hosted CI on the first pushed head (`cfc21d5`, run 46553241211) | **1 failed, 2,965 passed, 31 skipped** on `root-noembed (3.12)`; the 3.13 lane was cancelled by fail-fast; the other 8 jobs passed. The failure was the runbook test comparing an option name with colour-coded help output. Reproduced locally with the runner's `GITHUB_ACTIONS=true`, then fixed; green in four environments | `ci-fix.txt` |
 | Does the post-merge move of the plan doc break anything? | Rehearsed. With the doc in `3-COMPLETED`, the runbook test and the link check pass. With the doc in neither place, the runbook test fails; it does not skip | `post-merge-move-rehearsal.txt` |
-| Lint, types, ratchets, HiQS lane | All exit 0 | `static-gates.txt`, `final-gates.txt` |
+| Lint, types, ratchets, HiQS lane | All exit 0, on the tree at `196fc3b` and again on the final tree | `static-gates.txt`, `final-gates.txt`, `final-gates-2.txt` |
 | Independent review | Codex, read-only, through the consult harness: three rounds, **FAIL each time** (9 blockers, 9 shoulds, 1 nit). Every finding was checked against the source, all were real, and all are fixed and tabulated in the plan doc. The revision made after round 3 has had no independent review | `qa/` |
 | What does the cache itself cost? | 2.2–2.4 ms per write and 2.0–2.1 ms per read, one connection opened and closed per call, on a local SSD. One GitHub list request takes about 0.3 s | `store-cost.txt` |
 | `rebalance doctor` | 53 checks: 1 error, 7 warnings, 23 notices. The error is a device job this branch does not touch (`launchd:hiqs-digest`, last run exited 1); the warnings describe this task checkout's missing device setup. `launchd:github-sync` is ok | `doctor.txt`, `doctor-final.txt` |
@@ -111,8 +113,12 @@ for PASS and 2 for INCONCLUSIVE. `extract_job_runs.py` needs the device's own
   warnings come from. Its one error is a device job unrelated to this branch.
 - **The store cost is not a production measurement.** One local SSD, no concurrent writer, one
   connection opened and closed per call, 400 operations, three repetitions.
-- **Hosted CI is not in this folder.** It runs after the branch is pushed; its result belongs on
-  the PR.
+- **A local pass did not predict the hosted runner.** The root lane was green locally, the four
+  `os.waitid` tests aside, and failed one test hosted. The runner sets `GITHUB_ACTIONS=true`;
+  with colour on and no `TERM`, the help carries colour codes that split an option name in two.
+  That assertion now compares the help as displayed and passes in both environments. It is a
+  reminder that a test comparing raw CLI output is environment-dependent until shown otherwise.
+  The hosted result for the PR head is on the PR, not in this folder.
 - **Captures are verbatim**, including the local checkout paths in `doctor.txt` and
   `red-first.txt`; the machine-path ratchet excludes this folder by design. Receipts written
   after their run replace a path with `<clone>` or `<tmp>` and say so in their header.
@@ -122,3 +128,5 @@ for PASS and 2 for INCONCLUSIVE. `extract_job_runs.py` needs the device's own
   max-age serving, the device-delay ceiling went from 45 minutes to 30, automatic pruning was
   removed, and max-age serving was narrowed to a list that is provably one page (round 2 then
   required an explicit page size as well).
+- **Deployment step 3 grew after the first push.** It now also has the version and drift
+  checks, and says that settings are stored per checkout. Nothing in the code changed for it.

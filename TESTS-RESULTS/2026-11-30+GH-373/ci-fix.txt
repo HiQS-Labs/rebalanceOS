@@ -1,0 +1,46 @@
+START 2026-12-01T01:34:14Z
+# The first hosted run on this branch (46553241211, head cfc21d5) failed one test: the runbook test's
+# check that each option named in the plan doc appears in the quota-log command's help. It compared
+# the option with the raw help output, colour codes included. The runner sets GITHUB_ACTIONS=true,
+# which turns colour on there; with colour on and TERM unset the library renders an option name as
+# two coloured runs with a code between its dashes. The help a reader sees is correct; the assertion
+# was environment-dependent. Reproduced and fixed locally.
+
+## A. red control, before the fix: the runner's environment
+HEAD=cfc21d5 (before the fix)
+$ env -u TERM GITHUB_ACTIONS=true python -m pytest tests/test_github_sync_quota.py -k plan_doc -q
+E                   AssertionError: ('rebalance github-quota-log --interval 60 --count 0', '--interval')
+tests/test_github_sync_quota.py:474: AssertionError
+1 failed, 1 passed, 26 deselected in 0.50s
+rc=1 (non-zero expected)
+
+$ env -u TERM GITHUB_ACTIONS=true python -   (the option name in the raw help output)
+raw:                      '6m-interval\x1b['
+'--interval' in raw:       False
+'--interval' without codes: True
+
+END 2026-12-01T01:34:15Z
+
+## B. after the fix: the assertion compares the help as displayed, colour codes removed
+HEAD=cfc21d5 (+ uncommitted: tests/test_github_sync_quota.py, _as_displayed)
+$ env -u TERM -u GITHUB_ACTIONS GITHUB_ACTIONS=true python -m pytest tests/test_github_sync_quota.py -q
+28 passed in 7.38s
+rc=0
+$ env -u TERM -u GITHUB_ACTIONS GITHUB_ACTIONS=true TERM=xterm-256color python -m pytest tests/test_github_sync_quota.py -q
+28 passed in 7.35s
+rc=0
+$ env -u TERM -u GITHUB_ACTIONS TERM=dumb python -m pytest tests/test_github_sync_quota.py -q
+28 passed in 7.37s
+rc=0
+$ env -u TERM -u GITHUB_ACTIONS  python -m pytest tests/test_github_sync_quota.py -q
+28 passed in 7.36s
+rc=0
+
+$ env -u TERM GITHUB_ACTIONS=true python -m pytest tests/test_github_sync_quota.py -k plan_doc -q   (the CI-like environment, before and after in one line each)
+2 passed, 26 deselected in 0.44s
+rc=0
+$ ruff check tests/test_github_sync_quota.py && ruff format --check tests/test_github_sync_quota.py
+All checks passed!
+1 file already formatted
+rc=0
+END 2026-12-01T01:35:12Z
