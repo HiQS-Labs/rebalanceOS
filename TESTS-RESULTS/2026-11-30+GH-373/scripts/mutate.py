@@ -86,8 +86,8 @@ MUTATIONS = [
     (
         "M10 every young labels entry is served from the cache again, whatever its page size or body",
         HTTP,
-        "    return per_page.isdigit() and int(per_page) > 0 and len(cached_body) < int(per_page)",
-        "    return True  # MUTANT",
+        "    return per_page.isdecimal() and 0 < int(per_page) <= GITHUB_MAX_PAGE_SIZE and len(cached_body) < int(per_page)\n",
+        "    return True  # MUTANT\n",
         ["tests/test_github_http_cache.py"],
     ),
     (
@@ -105,9 +105,9 @@ MUTATIONS = [
         ["tests/test_gh373_spike_classifier.py"],
     ),
     (
-        "M13 the counter delta subtracts across two quota resources again",
+        "M13 the counter delta subtracts across two quota resources, or an unknown one, again",
         HTTP,
-        '    if first.get("resource") != last.get("resource"):\n        return None\n',
+        '    if not first.get("resource") or first.get("resource") != last.get("resource"):\n        return None  # different or unknown windows are not comparable\n',
         "    pass  # MUTANT\n",
         ["tests/test_github_http_cache.py"],
     ),

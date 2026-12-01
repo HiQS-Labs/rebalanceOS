@@ -1,0 +1,82 @@
+START 2026-12-01T00:34:47Z HEAD=49d9066
+$ REBALANCE_NO_KEYRING=1 REBALANCE_SECRET_STORE_DIR=<tmp> REBALANCE_AUTH_LOG_DIR=<tmp> rebalance doctor --json
+# A plain run blocks in SecItemCopyMatching: macOS shows a keychain access prompt that a
+# headless session cannot answer. REBALANCE_NO_KEYRING=1 is the seam tests/conftest.py uses for
+# the same reason (config.py), so this receipt covers every check that does not need the keychain.
+    "disposition": "notice",
+      "detail": "idle, last run ok",
+      "hint": ""
+    },
+    {
+      "name": "launchd:health-check",
+      "status": "ok",
+      "severity": "notice",
+      "disposition": "notice",
+      "detail": "idle, last run ok",
+      "hint": ""
+    },
+    {
+      "name": "launchd:obsidian-rollover",
+      "status": "ok",
+      "severity": "notice",
+      "disposition": "notice",
+      "detail": "idle, last run ok",
+      "hint": ""
+    },
+    {
+      "name": "scheduler runtime interpreter",
+      "status": "ok",
+      "severity": "notice",
+      "disposition": "notice",
+      "detail": "12 installed job(s) reference healthy ~/rebalance-runtime/.venv/bin/python",
+      "hint": ""
+    },
+    {
+      "name": "scheduler checkout",
+      "status": "ok",
+      "severity": "warning",
+      "disposition": "ok",
+      "detail": "every scheduled job runs from the declared runtime root (~/.config/rebalance/runtime-root)",
+      "hint": ""
+    },
+    {
+      "name": "diagnostics: auth log",
+      "status": "ok",
+      "severity": "warning",
+      "disposition": "ok",
+      "detail": "no events yet \u00b7 temp/logs/auth_activity.jsonl \u00b7 web: `rebalance serve` \u2192 /auth-log",
+      "hint": ""
+    },
+    {
+      "name": "diagnostics: fleet check-in",
+      "status": "ok",
+      "severity": "warning",
+      "disposition": "ok",
+      "detail": "per-device fleet check-in health now shown inline above (`fleet:*`); `python experimental/git-pulse/health-check.py` for the full cross-machine table. Full module migration tracked in Phase 9.",
+      "hint": ""
+    },
+    {
+      "name": "diagnostics: repo probes",
+      "status": "ok",
+      "severity": "warning",
+      "disposition": "ok",
+      "detail": "live PAT/repo visibility & commit existence: the `diagnose_repo` MCP tool",
+      "hint": ""
+    },
+    {
+      "name": "diagnostics: health reporter",
+      "status": "ok",
+      "severity": "warning",
+      "disposition": "ok",
+      "detail": "launchd issue-filer (runs this doctor + the fleet check-in health read, opens GitHub issues): temp/health-reporter.log.jsonl",
+      "hint": ""
+    }
+  ],
+  "signal_health_degraded": {
+    "figma": "last refresh advanced 173d ago (window 7d)"
+  }
+}
+warning: ignoring ~/Documents/GH Repos/rebalanceOS-gh373-github-sync-quota-2026-11-30/temp/rbos.config — not valid JSON (Expecting value at line 1). Falling back to defaults; every setting stored there is being skipped.
+
+rc=1 (124 = timed out after 150 s)
+END 2026-12-01T00:35:51Z
