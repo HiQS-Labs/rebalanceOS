@@ -1,0 +1,41 @@
+START 2026-12-01T00:32:44Z HEAD=848e26875903ad7228ca0a33bada9bdb3374ad04
+KILLED  M1 the 304 replay is removed (a 304 falls through to a plain GET)
+        9 failed, 50 passed in 0.55s
+        red: test_a_304_on_slow_metadata_refreshes_its_age
+        red: test_an_entry_evicted_while_the_request_is_in_flight_still_answers_its_304
+        red: test_labels_under_max_age_are_served_without_any_request_while_milestones_revalidate
+        red: test_max_age_zero_always_revalidates_and_releases_are_never_max_aged
+        red: test_paginate_replays_every_page
+        red: test_second_fetch_sends_if_none_match_and_replays_the_cached_body
+        ... and 3 more
+KILLED  M2 every young slow-metadata entry is served from the cache, multi-page or not
+        1 failed, 58 passed in 0.45s
+        red: test_a_multipage_labels_list_is_never_served_from_the_cache
+KILLED  M3 slow metadata is matched by suffix again (a repo named labels has a stale root)
+        5 failed, 54 passed in 0.52s
+        red: test_slow_metadata_is_exactly_the_labels_list_of_a_repo[https://api.github.com/repos/AcmeOrg/widgets/issues/7/labels-False]
+        red: test_slow_metadata_is_exactly_the_labels_list_of_a_repo[https://api.github.com/repos/acme/labels-False]
+        red: test_slow_metadata_is_exactly_the_labels_list_of_a_repo[https://api.github.com/repos/acme/labels?per_page=100&page=1-False]
+        red: test_slow_metadata_is_exactly_the_labels_list_of_a_repo[https://api.github.com/user/labels-False]
+        red: test_the_repo_root_of_a_repo_named_labels_revalidates_under_max_age
+KILLED  M4 the hourly refresh no longer waits
+        1 failed, 25 passed in 3.13s
+        red: test_hourly_refresh_waits_after_the_local_token_lookup_and_before_its_first_github_request
+KILLED  M5 the quota sampler's requests join the job summary again
+        1 failed, 25 passed in 3.09s
+        red: test_quota_log_prints_no_job_summary_even_at_process_exit
+KILLED  M6 a setter reads the shared settings file non-strictly again
+        1 failed, 25 passed in 3.09s
+        red: test_setters_refuse_to_overwrite_an_unreadable_settings_file
+KILLED  M7 a 304 refreshes any entry for the URL, whatever ETag it validated
+        1 failed, 58 passed in 0.44s
+        red: test_a_late_304_cannot_refresh_an_entry_it_did_not_validate
+KILLED  M8 the spike classifier calls a charged 304 a pass
+        2 failed, 6 passed in 0.41s
+        red: test_a_charged_304_and_a_concurrent_client_are_told_apart
+        red: test_each_outcome_is_reached_for_its_own_reason[charged-304-FAIL-1]
+
+tracked files changed after restoring: none
+8 of 8 mutations killed
+rc=0
+END 2026-12-01T00:32:57Z
