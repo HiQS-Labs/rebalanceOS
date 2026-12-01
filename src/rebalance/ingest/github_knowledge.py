@@ -437,7 +437,7 @@ def sync_github_repo(
     ``etag_cache`` turns the per-repo list calls into conditional requests (GH-373):
     unchanged lists come back as a free 304 whose stored body is replayed, so what
     this function stores is the same with or without a cache. ``slow_metadata_max_age_seconds``
-    additionally serves a young labels or milestones list with no request at all.
+    additionally serves a young single-page labels list with no request at all.
     """
     normalized_repo = normalize_github_repo_name(repo_full_name)
     if normalized_repo in set(get_github_ignored_repos()):

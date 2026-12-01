@@ -9,6 +9,10 @@ shared quota between runs.
 from __future__ import annotations
 
 import json
+import os
+import re
+import subprocess
+import sys
 import time
 import urllib.error
 from pathlib import Path
@@ -43,10 +47,10 @@ def _config(monkeypatch, tmp_path: Path, **values) -> None:
 # ---------------------------------------------------------------- the settings themselves
 
 
-def test_device_delay_defaults_to_zero_and_clamps_to_45(monkeypatch, tmp_path: Path) -> None:
+def test_device_delay_defaults_to_zero_and_clamps_to_30(monkeypatch, tmp_path: Path) -> None:
     _config(monkeypatch, tmp_path)
     assert get_github_sync_device_delay_minutes() == 0
-    for raw, expected in ((30, 30), (90, 45), (-5, 0), ("soon", 0), (None, 0), ("45", 45)):
+    for raw, expected in ((15, 15), (90, 30), (-5, 0), ("soon", 0), (None, 0), ("30", 30)):
         _config(monkeypatch, tmp_path, github_sync_device_delay_minutes=raw)
         assert get_github_sync_device_delay_minutes() == expected, raw
 
@@ -55,7 +59,7 @@ def test_device_delay_setter_round_trips_and_rejects_out_of_range(monkeypatch, t
     _config(monkeypatch, tmp_path)
     set_github_sync_device_delay_minutes(30)
     assert get_github_sync_device_delay_minutes() == 30
-    for bad in (46, -1, "soon"):
+    for bad in (31, -1, "soon"):
         with pytest.raises(ValueError):
             set_github_sync_device_delay_minutes(bad)
     assert get_github_sync_device_delay_minutes() == 30  # a refused write changes nothing
@@ -70,8 +74,9 @@ def test_metadata_max_age_defaults_to_24_hours(monkeypatch, tmp_path: Path) -> N
     assert get_github_sync_metadata_max_age_hours() == 24.0
     set_github_sync_metadata_max_age_hours(0)
     assert get_github_sync_metadata_max_age_hours() == 0.0
-    with pytest.raises(ValueError):
-        set_github_sync_metadata_max_age_hours(-1)
+    for bad in (-1, float("inf"), float("nan")):  # an unbounded age would never revalidate
+        with pytest.raises(ValueError):
+            set_github_sync_metadata_max_age_hours(bad)
 
 
 def test_conditional_requests_default_on_and_can_be_switched_off(monkeypatch, tmp_path: Path) -> None:
@@ -79,6 +84,24 @@ def test_conditional_requests_default_on_and_can_be_switched_off(monkeypatch, tm
     assert get_github_sync_conditional_requests_enabled() is True
     set_github_sync_conditional_requests_enabled(False)
     assert get_github_sync_conditional_requests_enabled() is False
+
+
+def test_setters_refuse_to_overwrite_an_unreadable_settings_file(monkeypatch, tmp_path: Path) -> None:
+    # rbos.config can hold other settings and credential fallbacks. A setter that read a
+    # truncated file as "{}" and wrote one key back would erase all of them.
+    path = tmp_path / "rbos.config"
+    mangled = b'{"github_login": "someone", "pulse_fleet_en'  # truncated mid-write
+    path.write_bytes(mangled)
+    monkeypatch.setattr(config_module, "CONFIG_PATH", path)
+
+    for setter, value in (
+        (set_github_sync_device_delay_minutes, 30),
+        (set_github_sync_metadata_max_age_hours, 6),
+        (set_github_sync_conditional_requests_enabled, False),
+    ):
+        with pytest.raises(ValueError, match="Cannot read settings"):
+            setter(value)
+        assert path.read_bytes() == mangled, setter.__name__
 
 
 # ---------------------------------------------------------------- A7: when the delay applies
@@ -109,24 +132,26 @@ def test_device_delay_is_zero_when_the_key_is_unset(monkeypatch, tmp_path: Path)
 
 
 class _Stop(Exception):
-    """Raised by the token spy so the refresh stops the moment it is past the delay."""
+    """Raised by the first-HTTP spy so the refresh stops the moment it would reach GitHub."""
 
 
-def _refresh_until_token(monkeypatch, tmp_path: Path, events: list[str], **kwargs):
-    """refresh_index up to its token lookup, with the sleep observed.
+def _refresh_until_first_http(monkeypatch, tmp_path: Path, events: list[str], token: str = "ghp_test", **kwargs):
+    """refresh_index up to its first GitHub request, with every step recorded in order.
 
-    The token lookup is the function's first step on the way to a GitHub request, so
-    stopping there proves the delay ran first, and no collector or network is ever reached.
+    ``token`` is the local credential lookup (no network). ``http`` is the token validation
+    request, the function's first contact with GitHub, which raises to stop the run before
+    any collector or network is reached.
     """
     sleeps: list[float] = []
     monkeypatch.setattr(index_ops.time, "sleep", lambda seconds: (sleeps.append(seconds), events.append("sleep")))
+    monkeypatch.setattr(index_ops, "get_github_token", lambda: events.append("token") or token)
 
-    def _token() -> str:
-        events.append("token")
+    def _first_http(resolved: str) -> str:
+        events.append("http")
         raise _Stop
 
-    monkeypatch.setattr(index_ops, "get_github_token", _token)
-    with pytest.raises(_Stop):
+    monkeypatch.setattr("rebalance.ingest.github_scan.resolve_working_token", _first_http)
+    try:
         index_ops.refresh_index(
             tmp_path / "rebalance.db",
             scope=["github"],
@@ -134,36 +159,63 @@ def _refresh_until_token(monkeypatch, tmp_path: Path, events: list[str], **kwarg
             precompute_next_actions=False,
             **kwargs,
         )
+    except _Stop:
+        pass  # a dry run never validates the token, so it completes without reaching "http"
     return sleeps
 
 
-def test_hourly_refresh_waits_before_its_first_github_request(monkeypatch, tmp_path: Path) -> None:
+def test_hourly_refresh_waits_after_the_local_token_lookup_and_before_its_first_github_request(
+    monkeypatch, tmp_path: Path
+) -> None:
     _config(monkeypatch, tmp_path, github_sync_device_delay_minutes=2)
     events: list[str] = []
 
-    sleeps = _refresh_until_token(monkeypatch, tmp_path, events, artifact_sync_days=7)
+    sleeps = _refresh_until_first_http(monkeypatch, tmp_path, events, artifact_sync_days=7)
 
     assert sleeps == [120]
-    assert events == ["sleep", "token"]
+    assert events == ["token", "sleep", "http"]  # a missing token is reported at once, not N minutes late
 
 
 def test_other_callers_of_refresh_index_never_wait(monkeypatch, tmp_path: Path) -> None:
     _config(monkeypatch, tmp_path, github_sync_device_delay_minutes=2)
     events: list[str] = []
 
-    for kwargs in ({"since_days": 30}, {"artifact_sync_days": 7, "dry_run": True}):
+    for kwargs, expected_events in (
+        ({"since_days": 30}, ["token", "http"]),  # the daily refresh, CLI and MCP shape
+        ({"artifact_sync_days": 7, "dry_run": True}, ["token"]),  # a dry run never contacts GitHub
+    ):
         events.clear()
-        sleeps = _refresh_until_token(monkeypatch, tmp_path, events, **kwargs)
+        sleeps = _refresh_until_first_http(monkeypatch, tmp_path, events, **kwargs)
         assert sleeps == [], kwargs
-        assert events == ["token"], kwargs
+        assert events == expected_events, kwargs
+
+
+def test_a_missing_token_is_reported_without_waiting(monkeypatch, tmp_path: Path) -> None:
+    _config(monkeypatch, tmp_path, github_sync_device_delay_minutes=2)
+    events: list[str] = []
+    monkeypatch.setattr(index_ops.time, "sleep", lambda seconds: events.append("sleep"))
+    monkeypatch.setattr(index_ops, "get_github_token", lambda: events.append("token") or "")
+    monkeypatch.setattr("rebalance.ingest.github_scan.resolve_working_token", lambda token: token)
+    monkeypatch.setattr(index_ops, "run_migrations", lambda conn: 11)
+
+    summary = index_ops.refresh_index(
+        tmp_path / "rebalance.db",
+        scope=["github"],
+        artifact_sync_days=7,
+        update_dashboard_note=False,
+        precompute_next_actions=False,
+    )
+
+    assert events == ["token"]
+    assert [error["scope"] for error in summary["errors"]] == ["github"]
 
 
 # ---------------------------------------------------------------- the orchestrator hands over one cache
 
 
-def _sync_result() -> GitHubKnowledgeSyncResult:
+def _sync_result(repo: str = "example/repo") -> GitHubKnowledgeSyncResult:
     return GitHubKnowledgeSyncResult(
-        repo_full_name="example/repo",
+        repo_full_name=repo,
         branches_synced=0,
         issues_synced=0,
         prs_synced=0,
@@ -182,13 +234,16 @@ def _run_github_refresh(monkeypatch, tmp_path: Path):
     from rebalance.ingest.project_inference import AutoPromoteSummary
 
     with (
-        patch("rebalance.ingest.index_ops._resolve_repos_for_refresh", return_value=["example/repo"]),
+        patch("rebalance.ingest.index_ops._resolve_repos_for_refresh", return_value=["example/repo", "example/other"]),
         patch("rebalance.ingest.index_ops._external_repos", return_value=[]),
         patch("rebalance.ingest.github_scan.sync_pushed_repos"),
         patch("rebalance.ingest.github_scan.scan_github") as mock_scan,
         patch("rebalance.ingest.github_scan.filter_ignored_repo_activity", return_value=[]),
         patch("rebalance.ingest.github_scan.upsert_github_activity"),
-        patch("rebalance.ingest.github_knowledge.sync_github_repo", return_value=_sync_result()) as mock_sync_repo,
+        patch(
+            "rebalance.ingest.github_knowledge.sync_github_repo",
+            side_effect=lambda **kw: _sync_result(kw["repo_full_name"]),
+        ) as mock_sync_repo,
         patch("rebalance.ingest.github_direct_commits.capture_direct_commits"),
         patch("rebalance.ingest.github_commit_backfill.backfill_repos", return_value=[]),
         patch("rebalance.ingest.github_direct_commits.sync_direct_commit_documents", return_value={}),
@@ -210,22 +265,25 @@ def _run_github_refresh(monkeypatch, tmp_path: Path):
     return mock_sync_repo
 
 
-def test_refresh_hands_one_cache_to_every_repo_sync(monkeypatch, tmp_path: Path) -> None:
+def test_refresh_hands_the_same_cache_to_every_repo_sync(monkeypatch, tmp_path: Path) -> None:
     _config(monkeypatch, tmp_path)
     mock_sync_repo = _run_github_refresh(monkeypatch, tmp_path)
-    kwargs = mock_sync_repo.call_args.kwargs
+    calls = mock_sync_repo.call_args_list
 
-    assert isinstance(kwargs["etag_cache"], GithubHttpCache)
-    assert kwargs["slow_metadata_max_age_seconds"] == 24 * 3600
+    assert [call.kwargs["repo_full_name"] for call in calls] == ["example/repo", "example/other"]
+    first, second = (call.kwargs["etag_cache"] for call in calls)
+    assert isinstance(first, GithubHttpCache)
+    assert first is second  # one store per run, not one per repo
+    assert {call.kwargs["slow_metadata_max_age_seconds"] for call in calls} == {24 * 3600}
 
 
 def test_switching_conditional_requests_off_hands_over_no_cache(monkeypatch, tmp_path: Path) -> None:
     _config(monkeypatch, tmp_path, github_sync_conditional_requests_enabled=False, github_sync_metadata_max_age_hours=0)
     mock_sync_repo = _run_github_refresh(monkeypatch, tmp_path)
-    kwargs = mock_sync_repo.call_args.kwargs
 
-    assert kwargs["etag_cache"] is None
-    assert kwargs["slow_metadata_max_age_seconds"] == 0.0
+    for call in mock_sync_repo.call_args_list:
+        assert call.kwargs["etag_cache"] is None
+        assert call.kwargs["slow_metadata_max_age_seconds"] == 0.0
 
 
 # ---------------------------------------------------------------- A8: the quota log command
@@ -322,6 +380,106 @@ def test_quota_log_reports_a_github_failure(monkeypatch, tmp_path: Path) -> None
     assert "401" in result.output
 
 
+def test_quota_log_streams_each_sample_and_ends_with_a_count(monkeypatch, tmp_path: Path) -> None:
+    _quota_log_env(monkeypatch, tmp_path)
+    with patch("urllib.request.urlopen", lambda req, timeout=None: _RateLimitResponse()):
+        result = runner.invoke(app, ["github-quota-log", "--count", "3", "--interval", "1"])
+
+    lines = [line for line in result.output.splitlines() if line.strip()]
+    assert len(lines) == 4  # three sample lines, each printed as it was taken, then the count
+    assert lines[-1] == "Appended 3 sample(s) to " + lines[-1].split(" to ", 1)[1]
+    assert all("core 4321/5000" in line for line in lines[:3])
+
+
+def test_an_interrupted_open_ended_run_keeps_what_it_sampled_and_prints_no_history(monkeypatch, tmp_path: Path) -> None:
+    log_path = _quota_log_env(monkeypatch, tmp_path)
+    taken = 0
+
+    def _sample(token: str) -> dict:
+        nonlocal taken
+        taken += 1
+        if taken > 250:
+            raise KeyboardInterrupt  # the operator stops an open-ended run
+        return {"ts": "2026-11-30T12:00:00+00:00", "resources": {}}
+
+    monkeypatch.setattr("rebalance.ingest.github_quota.sample_github_quota", _sample)
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    result = runner.invoke(app, ["github-quota-log", "--count", "0", "--interval", "1"])
+
+    assert result.exit_code == 0, result.output
+    assert len(log_path.read_text(encoding="utf-8").splitlines()) == 250
+    assert len(result.output.splitlines()) == 250 + 1  # a line per sample as taken, then the count
+
+
+def test_quota_log_prints_no_job_summary_even_at_process_exit(tmp_path: Path) -> None:
+    # The job summary is emitted by an atexit hook. An in-process test cannot see that hook,
+    # so run the command in a fresh interpreter and read everything it wrote on the way out.
+    script = """
+import json
+from unittest.mock import patch
+from typer.testing import CliRunner
+from rebalance.cli import app
+from rebalance.ingest import config
+
+class Response:
+    status = 200
+    headers = {"x-ratelimit-remaining": "4999"}
+    def __enter__(self): return self
+    def __exit__(self, *exc): return False
+    def read(self): return json.dumps({"resources": {"core": {"limit": 5000, "remaining": 4321, "used": 679, "reset": 1}}}).encode()
+
+config.get_github_token = lambda: "ghp_test"
+with patch("urllib.request.urlopen", lambda req, timeout=None: Response()):
+    result = CliRunner().invoke(app, ["github-quota-log"])
+raise SystemExit(result.exit_code)
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env={**os.environ, "REBALANCE_AUTH_LOG_DIR": str(tmp_path / "logs")},
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert "github_http_job_summary" not in completed.stderr + completed.stdout
+
+
+# ---------------------------------------------------------------- the runbook's commands are the CLI's
+
+
+def test_every_command_in_the_plan_doc_runs(monkeypatch, tmp_path: Path) -> None:
+    _config(monkeypatch, tmp_path)
+    _quota_log_env(monkeypatch, tmp_path)
+    doc = Path("PROJECT/2-WORKING/GH-373-GITHUB-SYNC-QUOTA.md").read_text(encoding="utf-8")
+    commands = sorted(
+        set(re.findall(r"rebalance (?:config (?:get|set)-github-sync-[a-z-]+|github-quota-log)[^`\n]*", doc))
+    )
+
+    assert len(commands) >= 8, commands  # stagger values, the rollback switch, the quota log, getters
+    for command in commands:
+        args = command.split()[1:]
+        if args[0] == "github-quota-log":
+            # An open-ended run would never return; check its options against the command's help.
+            help_text = runner.invoke(app, ["github-quota-log", "--help"]).output
+            for option in re.findall(r"--[a-z-]+", command):
+                assert option in help_text, (command, option)
+            continue
+        with patch("urllib.request.urlopen", lambda req, timeout=None: _RateLimitResponse()):
+            result = runner.invoke(app, args)
+        assert result.exit_code == 0, (command, result.output)
+
+
+def test_the_rollback_commands_in_the_plan_doc_restore_the_defaults(monkeypatch, tmp_path: Path) -> None:
+    _config(monkeypatch, tmp_path, github_sync_device_delay_minutes=30)
+    set_github_sync_device_delay_minutes(30)
+
+    assert runner.invoke(app, ["config", "set-github-sync-conditional-requests", "false"]).exit_code == 0
+    assert get_github_sync_conditional_requests_enabled() is False
+    assert runner.invoke(app, ["config", "set-github-sync-device-delay", "0"]).exit_code == 0
+    assert get_github_sync_device_delay_minutes() == 0
+
+
 # ---------------------------------------------------------------- the config commands
 
 
@@ -330,7 +488,7 @@ def test_config_commands_set_and_print_the_github_sync_settings(monkeypatch, tmp
 
     assert runner.invoke(app, ["config", "set-github-sync-device-delay", "30"]).exit_code == 0
     assert runner.invoke(app, ["config", "get-github-sync-device-delay"]).output.strip().endswith("30")
-    assert runner.invoke(app, ["config", "set-github-sync-device-delay", "60"]).exit_code != 0
+    assert runner.invoke(app, ["config", "set-github-sync-device-delay", "31"]).exit_code != 0
 
     assert runner.invoke(app, ["config", "set-github-sync-metadata-max-age", "6"]).exit_code == 0
     assert runner.invoke(app, ["config", "get-github-sync-metadata-max-age"]).output.strip().endswith("6.0")

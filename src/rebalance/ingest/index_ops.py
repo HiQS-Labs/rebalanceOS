@@ -1162,7 +1162,6 @@ def _refresh_github(
         sync_direct_commit_documents,
     )
     from rebalance.ingest.github_commit_backfill import backfill_repos
-    from rebalance.ingest._http import prune_cutoff_iso
     from rebalance.ingest.db.github_http_cache import GithubHttpCache
 
     # Auto-discovery: fetch /user/repos?sort=pushed and upsert into
@@ -1193,9 +1192,10 @@ def _refresh_github(
 
     # GH-373: the per-repo list calls are a fixed per-repo sweep that repeated in full on
     # every refresh (637-705 requests over 88 repos, zero 304s). One cache per run turns
-    # them into conditional requests, and a young labels/milestones list is served without
+    # them into conditional requests, and a young single-page labels list is served without
     # a request at all. A cache problem must never fail the refresh: the client degrades
-    # to a plain request on any cache error.
+    # to a plain request on any cache error. Nothing prunes the table: it is bounded by the
+    # watched set, and this repository logs and gates deletions.
     http_cache = GithubHttpCache(database_path) if get_github_sync_conditional_requests_enabled() else None
     slow_metadata_max_age_seconds = get_github_sync_metadata_max_age_hours() * 3600
 
@@ -1225,16 +1225,6 @@ def _refresh_github(
             )
         except Exception as e:
             repo_results.append({"repo": repo, "error": str(e)})
-
-    if http_cache is not None:
-        # Entries for repos that left the watched set would otherwise live forever.
-        try:
-            pruned = http_cache.prune_before(prune_cutoff_iso())
-        except Exception as exc:  # noqa: BLE001 — housekeeping never fails the refresh
-            logger.warning("GitHub HTTP cache prune skipped: %s", exc)
-            pruned = 0
-        if pruned:
-            logger.info("GitHub HTTP cache: pruned %d entries unused for 30 days", pruned)
 
     # External/watched repos: after their artifacts are synced above, reconcile a
     # whole-repo github_activity rollup so everyone's activity surfaces in the
@@ -1807,20 +1797,6 @@ def refresh_index(
             )
             requested_scopes = [s for s in requested_scopes if s != "vault"]
 
-    # GH-373: placed before the token lookup below, which is this function's first
-    # GitHub request. It waits only for the scheduled hourly narrow-window refresh.
-    device_delay = github_device_delay_seconds(
-        artifact_sync_days=artifact_sync_days,
-        github_in_scope="github" in requested_scopes,
-        dry_run=dry_run,
-    )
-    if device_delay:
-        logger.info(
-            "GitHub refresh: waiting %d minute(s) before the first GitHub request (github_sync_device_delay_minutes)",
-            device_delay // 60,
-        )
-        time.sleep(device_delay)
-
     resolved_token = ""
     if "github" in requested_scopes:
         resolved_token = (get_github_token() or "").strip()
@@ -1835,13 +1811,27 @@ def refresh_index(
                 }
             )
             requested_scopes = [s for s in requested_scopes if s != "github"]
-        elif not dry_run:
-            # If the stored PAT is deauthorized (401), fall back to the gh CLI
-            # token and persist it so this and the launchd jobs recover. No-op
-            # when the PAT is valid or gh is unavailable (e.g. under launchd).
-            from rebalance.ingest.github_scan import resolve_working_token
+        else:
+            # GH-373: after the local token lookup and before the token validation below,
+            # which is this function's first GitHub request. A missing token is reported
+            # at once, above, instead of N minutes late. Only the scheduled hourly
+            # narrow-window refresh waits.
+            device_delay = github_device_delay_seconds(
+                artifact_sync_days=artifact_sync_days, github_in_scope=True, dry_run=dry_run
+            )
+            if device_delay:
+                logger.info(
+                    "GitHub refresh: waiting %d minute(s) before the first GitHub request (github_sync_device_delay_minutes)",
+                    device_delay // 60,
+                )
+                time.sleep(device_delay)
+            if not dry_run:
+                # If the stored PAT is deauthorized (401), fall back to the gh CLI
+                # token and persist it so this and the launchd jobs recover. No-op
+                # when the PAT is valid or gh is unavailable (e.g. under launchd).
+                from rebalance.ingest.github_scan import resolve_working_token
 
-            resolved_token = resolve_working_token(resolved_token)
+                resolved_token = resolve_working_token(resolved_token)
 
     repos_list = list(repos or [])
 

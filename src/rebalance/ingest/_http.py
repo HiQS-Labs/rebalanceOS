@@ -51,7 +51,7 @@ import time
 import urllib.error
 import urllib.request
 from typing import Any, Callable, Protocol
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.parse import SplitResult, parse_qsl, urlencode, urlsplit
 
 from rebalance.lib import time_ops
 
@@ -89,54 +89,72 @@ def _endpoint_path(url: str) -> str:
 # paths are asked once per change, so neither belongs in a cache keyed by exact URL: admitting
 # them would grow the table without ever producing a hit.
 _CACHEABLE_REPO_PATH = re.compile(r"^/repos/[^/]+/[^/]+(?:/(?:branches|labels|milestones|releases|pulls|issues))?$")
-# Lists that change rarely and have no hourly reader. A client configured with a max age
-# serves them from the cache without any request until that age passes, then revalidates.
-_SLOW_METADATA_SUFFIXES = ("/labels", "/milestones")
+# The one list eligible for max-age serving: a repo's labels. Nothing in this repository
+# reads the label dictionary hourly, and it changes rarely. The path is matched in full so a
+# repo that is itself named "labels" has its repo root treated as a repo root, not as a list.
+# Milestones are deliberately absent: release readiness reads them, and conditional
+# revalidation already makes an unchanged one nearly free.
+_SLOW_METADATA_PATH = re.compile(r"^/repos/[^/]+/[^/]+/labels$")
 # A body larger than this is fetched every time. List pages are tens of KB; the cap only
 # exists so one pathological response cannot bloat the cache.
 MAX_CACHEABLE_BODY_BYTES = 2 * 1024 * 1024
-# An entry nobody has asked for in this long belongs to a repo that left the watched set.
-CACHE_PRUNE_DAYS = 30
 
 _UNUSABLE = object()  # a cached body that cannot be replayed
 
 
+def _split(url: str) -> "SplitResult":
+    return urlsplit(url if url.startswith("http") else f"{GITHUB_API}{url}")
+
+
 def is_conditional_cacheable(url: str) -> bool:
     """True for the GitHub API's repo root and its list endpoints, when the URL has no ``since``."""
-    parts = urlsplit(url if url.startswith("http") else f"{GITHUB_API}{url}")
+    parts = _split(url)
     if parts.netloc != urlsplit(GITHUB_API).netloc:
         return False
     if _CACHEABLE_REPO_PATH.match(parts.path.rstrip("/")) is None:
         return False
-    return not any(key == "since" for key, _ in parse_qsl(parts.query))
+    return not any(key == "since" for key, _ in parse_qsl(parts.query, keep_blank_values=True))
 
 
 def is_slow_metadata(url: str) -> bool:
-    """True for the lists eligible for max-age serving: labels and milestones."""
-    return (
-        urlsplit(url if url.startswith("http") else f"{GITHUB_API}{url}")
-        .path.rstrip("/")
-        .endswith(_SLOW_METADATA_SUFFIXES)
-    )
+    """True for the one list eligible for max-age serving: a repo's labels."""
+    return _SLOW_METADATA_PATH.match(_split(url).path.rstrip("/")) is not None
 
 
-def prune_cutoff_iso(days: int = CACHE_PRUNE_DAYS) -> str:
-    """The date before which cache entries are stale enough to drop."""
-    return time_ops.utc_date_days_ago(days)
+def is_cache_only_eligible(url: str, cached_body: Any) -> bool:
+    """Whether a young slow-metadata entry may be answered with no request at all.
+
+    Only a labels list that is a single page. A page other than the first, or a full first
+    page that may be followed by another, belongs to a multi-page list: its pages are
+    requested one after another, so under a max age page 1 could be refreshed while page 2
+    is still a day old, and an entry deleted upstream would then shift page 2's first row
+    onto page 1. Stitched together, the list would hold that row twice and lose its last.
+    Multi-page lists always revalidate, page by page, as before.
+    """
+    if not is_slow_metadata(url):
+        return False
+    query = dict(parse_qsl(_split(url).query, keep_blank_values=True))
+    if query.get("page", "1") != "1":
+        return False
+    per_page = query.get("per_page", "")
+    if per_page.isdigit() and isinstance(cached_body, list) and len(cached_body) >= int(per_page):
+        return False
+    return True
 
 
 class HttpCacheStore(Protocol):
     """What the client needs from a conditional-request store.
 
-    ``get`` returns ``(etag, body, fetched_at)`` for a URL or None. The SQLite
-    implementation is ``ingest/db/github_http_cache.py``.
+    ``get`` returns ``(etag, body, fetched_at)`` for a URL or None. ``touch`` records that
+    GitHub reconfirmed *etag* at *fetched_at* and returns whether a matching entry existed.
+    The SQLite implementation is ``ingest/db/github_http_cache.py``.
     """
 
     def get(self, url: str) -> tuple[str, str, str] | None: ...
 
     def put(self, url: str, etag: str, body: str, fetched_at: str) -> None: ...
 
-    def touch(self, url: str, fetched_at: str) -> None: ...
+    def touch(self, url: str, etag: str, fetched_at: str) -> bool: ...
 
 
 def _replayable(body: str) -> Any:
@@ -429,11 +447,13 @@ class GitHubClient:
         on a 304 (GH-373). ``get`` and ``get_with_headers`` never use it: their
         callers branch on the status code and read live headers.
     slow_metadata_max_age_seconds:
-        When positive, a cached labels or milestones list younger than this is
-        served with no request at all. Default 0: always revalidate.
+        When positive, a cached single-page labels list younger than this is served
+        with no request at all; see :func:`is_cache_only_eligible`. Default 0: always
+        revalidate.
     record_requests:
-        Set False for a client whose requests should not be counted or summarised
-        (a command whose only call is the free ``/rate_limit`` endpoint).
+        Set False for a client whose requests should not appear in any job summary
+        (a command whose only call is the free ``/rate_limit`` endpoint). The client
+        then keeps its own private counters, outside the registry the exit hook walks.
     """
 
     def __init__(
@@ -592,9 +612,10 @@ class GitHubClient:
             and _age_seconds(entry[2], time_ops.now_utc()) < self._slow_metadata_max_age_seconds
         ):
             served = _replayable(entry[1])
-            if served is not _UNUSABLE:
+            if served is not _UNUSABLE and is_cache_only_eligible(url, served):
                 self._attribution.record_cache_served()
                 return served
+            # A young multi-page list falls through: every page revalidates together.
 
         status, data, headers, body = self._request(url, etag=entry[0] if entry is not None else None)
         if status == 304:
@@ -602,7 +623,9 @@ class GitHubClient:
             if replayed is not _UNUSABLE:
                 self._attribution.record_cache_hit()
                 if slow:
-                    self._cache_call(cache.touch, url, now)
+                    # Keyed by the ETag this 304 validated: a later entry that replaced it
+                    # in the meantime was confirmed by its own response, not by this one.
+                    self._cache_call(cache.touch, url, entry[0], now)
                 return replayed
             # GitHub confirmed an ETag for a body we cannot replay. Never surface the
             # 304: ask once more, plainly, and store what comes back.
@@ -631,7 +654,9 @@ class GitHubClient:
         try:
             return fn(*args)
         except Exception:  # noqa: BLE001 — a broken cache must degrade to a plain request
-            logger.warning("GitHub HTTP cache %s failed; making a plain request", getattr(fn, "__name__", "call"))
+            logger.warning(
+                "GitHub HTTP cache %s failed; carrying on without the cache", getattr(fn, "__name__", "call")
+            )
             return None
 
     @staticmethod

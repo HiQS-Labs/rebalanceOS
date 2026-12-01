@@ -1007,7 +1007,7 @@ def config_get_github_sync_device_delay() -> None:
 
 @config_app.command("set-github-sync-device-delay")
 def config_set_github_sync_device_delay(
-    minutes: int = typer.Argument(..., help="Minutes to wait, 0-45; 0 disables the delay"),
+    minutes: int = typer.Argument(..., help="Minutes to wait, 0-30; 0 disables the delay"),
 ) -> None:
     """Stagger this device's hourly GitHub refresh from others that share its quota."""
     from rebalance.ingest.config import (
@@ -1023,13 +1023,13 @@ def config_set_github_sync_device_delay(
     if minutes:
         typer.echo(
             f"    applies from the next hourly run; give each device a different value "
-            f"(0-{GITHUB_SYNC_DEVICE_DELAY_MAX_MINUTES})"
+            f"(0-{GITHUB_SYNC_DEVICE_DELAY_MAX_MINUTES}), a different one on each device that shares the quota"
         )
 
 
 @config_app.command("get-github-sync-metadata-max-age")
 def config_get_github_sync_metadata_max_age() -> None:
-    """Print how many hours a cached labels or milestones list is served without a request."""
+    """Print how many hours a cached labels list is served without a request."""
     from rebalance.ingest.config import get_github_sync_metadata_max_age_hours
 
     typer.echo(f"github_sync_metadata_max_age_hours: {get_github_sync_metadata_max_age_hours()}")
@@ -1037,11 +1037,9 @@ def config_get_github_sync_metadata_max_age() -> None:
 
 @config_app.command("set-github-sync-metadata-max-age")
 def config_set_github_sync_metadata_max_age(
-    hours: float = typer.Argument(
-        ..., help="Hours to serve cached labels and milestones, 0 to revalidate every refresh"
-    ),
+    hours: float = typer.Argument(..., help="Hours to serve a cached labels list, 0 to revalidate every refresh"),
 ) -> None:
-    """Set how long the hourly GitHub refresh serves cached labels and milestones without asking."""
+    """Set how long the hourly GitHub refresh serves a cached labels list without asking."""
     from rebalance.ingest.config import set_github_sync_metadata_max_age_hours
 
     try:

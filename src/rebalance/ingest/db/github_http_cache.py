@@ -4,6 +4,10 @@ One row per exact request URL: the ETag GitHub last returned, the body it came w
 GitHub last confirmed it. Written only through :class:`GithubHttpCache`, which the orchestrator
 hands to the shared HTTP client for the length of one refresh. A derived cache of this index:
 safe to drop, and the next refresh refills it.
+
+Nothing here deletes. The table is bounded by the watched set (only six list shapes per repo
+are ever stored), and the repository's rule for destructive operations has no exception for
+cache housekeeping, so an entry for a repo that left the watched set simply stays.
 """
 
 from __future__ import annotations
@@ -56,28 +60,23 @@ class GithubHttpCache:
             )
             conn.commit()
 
-    def touch(self, url: str, fetched_at: str) -> None:
-        """Record that GitHub reconfirmed *url*'s body at *fetched_at* (a 304)."""
-        with db_connection(self._database_path) as conn:
-            if not table_exists(conn, HTTP_CACHE_TABLE):
-                return
-            conn.execute(
-                f"UPDATE {HTTP_CACHE_TABLE} SET fetched_at = ? WHERE url = ?",
-                (fetched_at, url),
-            )
-            conn.commit()
+    def touch(self, url: str, etag: str, fetched_at: str) -> bool:
+        """Record that GitHub reconfirmed *etag* for *url* at *fetched_at*; return whether it did.
 
-    def prune_before(self, fetched_at: str) -> int:
-        """Delete entries last confirmed before *fetched_at*; return how many went."""
+        Keyed by the ETag as well as the URL. Two refreshes can share one database (the
+        hourly and the daily job overlap at 06:45), and a 304 that arrives late for an ETag
+        the other refresh has since replaced must not make the newer entry look freshly
+        confirmed.
+        """
         with db_connection(self._database_path) as conn:
             if not table_exists(conn, HTTP_CACHE_TABLE):
-                return 0
-            deleted = conn.execute(
-                f"DELETE FROM {HTTP_CACHE_TABLE} WHERE fetched_at < ?",
-                (fetched_at,),
+                return False
+            matched = conn.execute(
+                f"UPDATE {HTTP_CACHE_TABLE} SET fetched_at = ? WHERE url = ? AND etag = ?",
+                (fetched_at, url, etag),
             ).rowcount
             conn.commit()
-        return max(deleted, 0)
+        return matched > 0
 
     def count(self) -> int:
         with db_connection(self._database_path) as conn:

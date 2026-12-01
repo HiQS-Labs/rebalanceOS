@@ -1998,11 +1998,15 @@ def set_enable_remote_peeking(enabled: bool = False) -> None:
 # GitHub sync quota tuning (GH-373)
 #
 # Three device-local settings for what the GitHub refresh spends. None changes what the
-# github tables hold; each has a default that keeps today's behaviour where that is the
-# safe choice, and the two that save quota default on.
+# github tables hold. The two that save quota default on; the one that changes when a job
+# runs defaults off.
+#
+# Every setter here reads strictly. The shared settings file can hold other settings and
+# credential fallbacks, so a setter that read a damaged file as empty and wrote one key
+# back would erase the rest. A damaged file is reported, never rewritten.
 # ---------------------------------------------------------------------------
 
-GITHUB_SYNC_DEVICE_DELAY_MAX_MINUTES = 45
+GITHUB_SYNC_DEVICE_DELAY_MAX_MINUTES = 30
 GITHUB_SYNC_METADATA_MAX_AGE_DEFAULT_HOURS = 24.0
 
 
@@ -2019,7 +2023,7 @@ def get_github_sync_conditional_requests_enabled() -> bool:
 
 def set_github_sync_conditional_requests_enabled(enabled: bool = True) -> None:
     """Turn conditional requests in the GitHub sync on or off."""
-    config = _read_config()
+    config = _read_config(strict=True)
     config["github_sync_conditional_requests_enabled"] = bool(enabled)
     _write_config(config)
 
@@ -2028,8 +2032,9 @@ def get_github_sync_device_delay_minutes() -> int:
     """Minutes the scheduled hourly GitHub refresh waits before its first GitHub request (GH-373).
 
     Devices that share one quota can give themselves different values so they stop
-    starting in the same minute. Default 0 (no delay). Clamped to 0–45: the hourly job
-    fires at :45 with a two-hour budget, and a longer wait would run into the next fire.
+    starting in the same minute. Default 0 (no delay). Clamped to 0-30: the hourly job
+    fires every 60 minutes, and a wait near an hour would run this device's refresh into
+    its own next fire.
     Applies only to the hourly narrow-window refresh; the daily refresh, the CLI, the
     MCP tool and dry runs never wait.
     Config key: ``github_sync_device_delay_minutes``.
@@ -2042,7 +2047,7 @@ def get_github_sync_device_delay_minutes() -> int:
 
 
 def set_github_sync_device_delay_minutes(minutes: int) -> None:
-    """Set the hourly GitHub refresh's per-device start delay, in minutes (0–45)."""
+    """Set the hourly GitHub refresh's per-device start delay, in minutes (0-30)."""
     try:
         value = int(minutes)
     except (TypeError, ValueError) as exc:
@@ -2051,36 +2056,35 @@ def set_github_sync_device_delay_minutes(minutes: int) -> None:
         raise ValueError(
             f"device delay must be between 0 and {GITHUB_SYNC_DEVICE_DELAY_MAX_MINUTES} minutes, got {value}"
         )
-    config = _read_config()
+    config = _read_config(strict=True)
     config["github_sync_device_delay_minutes"] = value
     _write_config(config)
 
 
 def get_github_sync_metadata_max_age_hours() -> float:
-    """Hours a cached labels or milestones list is served without asking GitHub (GH-373).
+    """Hours a cached single-page labels list is served without asking GitHub (GH-373).
 
-    Those two lists change rarely and nothing reads them hourly, so the hourly refresh
-    replays them from the cache until this age passes, then revalidates. Default 24.
+    The label dictionary changes rarely and nothing reads it hourly, so the hourly refresh
+    replays it from the cache until this age passes, then revalidates. Default 24.
     0 means revalidate on every refresh. Needs conditional requests to be on.
     Config key: ``github_sync_metadata_max_age_hours``.
     """
+    raw = _read_config().get("github_sync_metadata_max_age_hours", GITHUB_SYNC_METADATA_MAX_AGE_DEFAULT_HOURS)
     try:
-        hours = float(
-            _read_config().get("github_sync_metadata_max_age_hours", GITHUB_SYNC_METADATA_MAX_AGE_DEFAULT_HOURS)
-        )
+        hours = float(raw)
     except (TypeError, ValueError):
         hours = GITHUB_SYNC_METADATA_MAX_AGE_DEFAULT_HOURS
-    return max(0.0, hours)
+    return hours if 0 <= hours < float("inf") else GITHUB_SYNC_METADATA_MAX_AGE_DEFAULT_HOURS
 
 
 def set_github_sync_metadata_max_age_hours(hours: float) -> None:
-    """Set how many hours a cached labels or milestones list may be served without a request."""
+    """Set how many hours a cached labels list may be served without a request."""
     try:
         value = float(hours)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"metadata max age must be a number of hours, got {hours!r}") from exc
-    if value < 0:
-        raise ValueError(f"metadata max age cannot be negative, got {value}")
-    config = _read_config()
+    if not 0 <= value < float("inf"):  # also rejects NaN and an age that would never expire
+        raise ValueError(f"metadata max age must be zero or a positive finite number of hours, got {value}")
+    config = _read_config(strict=True)
     config["github_sync_metadata_max_age_hours"] = value
     _write_config(config)

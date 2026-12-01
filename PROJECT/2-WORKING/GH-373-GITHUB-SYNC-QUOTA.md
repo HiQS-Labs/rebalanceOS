@@ -9,8 +9,8 @@ owner: noel
 doc_type: bugfix
 goal: >
   Cut what the hourly GitHub sync spends on the shared REST quota without changing what it
-  stores: conditional requests on the per-repo list calls, labels and milestones off the
-  hourly wire, a per-device start delay, and a quota recorder.
+  stores: conditional requests on the per-repo list calls, labels served from the cache for a
+  day, a per-device start delay, and a quota recorder.
 complexity: 2
 risk: 2
 effort: 2
@@ -20,7 +20,7 @@ non_goals:
   - no change to what the github tables store or to the daily full refresh's window
   - no new script, LaunchAgent or plist (GH-241); no launchd reload to deploy
   - no change to the issues `since=` query (it stays uncacheable here; see Follow-ups)
-  - no token, account or credential changes
+  - no automatic deletion from the cache, and no token, account or credential changes
 related:
   - https://github.com/HiQS-Labs/rebalanceOS/issues/62
   - "GH-148 (incremental github-sync, slice 1)"
@@ -28,19 +28,21 @@ related:
   - "noelsaw1/noels-cross-project-tasks#113 (burst tracking)"
 ---
 
-# GH-373 — GitHub sync quota: conditional requests, hourly metadata, device stagger, quota log
+# GH-373 — GitHub sync quota: conditional requests, labels from cache, device stagger, quota log
 
 ## Status
 
 | What was just completed | What's next |
 |---|---|
-| Intake captured and rated; the four prior-art checks run; plan and falsifiable acceptance written. | Implement behind red-first tests, run the gates, record the campaign, open the PR. |
+| All four changes implemented behind red-first tests (93 new cases). An independent read-only Codex review (round 1) returned five blockers, three shoulds and one nit; each was checked against the source, all were real, and all but two were taken. Round 2 is implemented and its gates are green. | Round-2 independent review, then the PR. After merge: move to 3-COMPLETED and run the deployment checklist below. |
 
 ## Table of contents
 
 - [Phase 0 — Prior art review](#phase-0--prior-art-review)
 - [Observed](#observed)
 - [Plan](#plan)
+- [Independent review](#independent-review)
+- [Phase 0 spike — does GitHub actually answer 304, and is it free?](#phase-0-spike--does-github-actually-answer-304-and-is-it-free)
 - [Acceptance (falsifiable)](#acceptance-falsifiable)
 - [Preflight bet check](#preflight-bet-check)
 - [Risks](#risks)
@@ -56,20 +58,20 @@ The four checks from `ROUTER.md`, run on `development` at `3d69746` (2026-11-30)
 |---|---|
 | Open PRs, both repos | None open on `HiQS-Labs/rebalanceOS`, `HiQS-Suite/rebalanceOS` or `Hypercart-Dev-Tools/rebalance-OS`. |
 | Ledger rows in progress | One completed predecessor, GH-148 ("github-sync burns the GitHub API budget"), which narrowed the per-item window to 7 days on the hourly cadence. Nothing in progress. GH-373 had no row. |
-| Code grep (`etag`, `if-none-match`, `not_modified`, `rate_limit`) | All hits are in the shared HTTP client. It already sends `If-None-Match` when handed an ETag, already returns a 304 tuple and already counts `not_modified_requests`. **No caller passes an ETag, nothing persists one, and `get_json` raises on a 304.** That plumbing is what #265 landed for #62; the half that uses it was never built. |
+| Code grep (`etag`, `if-none-match`, `not_modified`, `rate_limit`) | All hits are in the shared HTTP client. It already sent `If-None-Match` when handed an ETag, already returned a 304 tuple and already counted `not_modified_requests`. No caller passed an ETag, nothing persisted one, and `get_json` raised on a 304. That plumbing is what #265 landed for #62; the half that uses it was never built. |
 | Full suite | Run on untouched `development` before any change; receipt in the campaign folder. |
 
 Adjacent work, and why extending it does not cover this:
 
-- **GH-148** made the per-item fan-out incremental (`stored_item_updated_ats` skip). It does not touch the seven per-repo list calls, which are unconditional. This effort is the list-call counterpart and lives in the HTTP layer, not the sync logic.
-- **#62** proposed exactly this (conditional requests, plus a two-tier cadence and a low-quota pause). The marathon plan records its plumbing as merged in #265. GH-59's doc says the premise "must be re-measured against response headers on real requests". That re-measure is the Phase 0 spike below. The tiering and the pre-emptive pause are **not** in scope here.
-- **GH-282** de-conflicts fleet devices with a deterministic delay *inside* the job, "not in a replacement timer". The stagger here reuses that shape (an in-job wait, no plist change), but takes an explicit per-device value because the operator wants specific minutes, not a hash slot.
-- **GH-241** forbids new scripts and plists. The recorder is therefore a CLI subcommand, and the stagger is config read by the job, not a timer change.
+- **GH-148** made the per-item fan-out incremental. It does not touch the seven per-repo list calls, which were unconditional. This effort is the list-call counterpart and lives in the HTTP layer, not the sync logic.
+- **#62** proposed exactly this (conditional requests, plus a two-tier cadence and a low-quota pause). The marathon plan records its plumbing as merged in #265. GH-59's doc said the premise "must be re-measured against response headers on real requests"; that is the Phase 0 spike below. The tiering and the pre-emptive pause are not in scope.
+- **GH-282** de-conflicts fleet devices with a delay inside the job, "not in a replacement timer". The stagger reuses that shape but takes an explicit per-device value, because the operator wants specific minutes, not a hash slot.
+- **GH-241** forbids new scripts and plists. The recorder is a CLI subcommand, and the stagger is config the job reads, not a timer change.
 
 ## Observed
 
 All times UTC, 2026-11-30, on the device that reported the issue. Raw records are retained in
-`TESTS-RESULTS/2026-11-30+GH-373/`.
+`TESTS-RESULTS/2026-11-30+GH-373/` (`job-runs.jsonl`, `quota-samples.jsonl`).
 
 **Every hourly run has the same shape.** From the job's own `github_http_job_summary` lines:
 
@@ -81,93 +83,157 @@ All times UTC, 2026-11-30, on the device that reported the issue. Raw records ar
 | 12:45 | 705 | 0 | 88 |
 | 14:45 | 684 | 0 | 88 |
 
-(Nine runs were recorded; five are shown. None returned a 304.)
+(Ten runs were recorded; five are shown. None returned a 304.)
 
-**Where the calls go** (the 12:45 run): seven per-repo list calls are 620 of 705 (88%) —
-`/branches` 96, `/issues` 90, repo root 88, `/pulls` 88, `/labels` 86, `/milestones` 86,
-`/releases` 86. Per-item detail is 77; identity and events calls are 6.
+**Where the calls go** (the last run): seven per-repo list calls are 626 of 696 (90%):
+`/branches` 97, `/issues` 91, `/pulls` 89, repo root 88, `/labels` 87, `/milestones` 87,
+`/releases` 87. Per-item detail is 61; identity and events calls are 6.
 
-**The shared counter around that run.** REST `core` remaining: 4,916 at 20:43:48, 3,369 at about
-20:50:30 (−1,547), with the job's HTTP phase at about 20:45:05–20:49:41. `attempts` is incremented
-once per HTTP attempt, pages and retries included, so 705 is a floor for this device and no
-undercount was found here; the rest of the window is other devices or calls the summary cannot
-see. This issue's "second defect" stays open.
+**The shared counter moves about twice as far as this job's own count.** The job's summary also
+keeps GitHub's `x-ratelimit-used` at its first and last request. Across each run's HTTP phase:
+
+| Run (local) | This job's attempts | Counter moved during the run | Not this job |
+|---|---:|---:|---:|
+| 07:45 | 653 | 1,558 | 905 |
+| 09:45 | 687 | 1,769 | 1,082 |
+| 12:45 | 705 | 1,676 | 971 |
+| 14:45 | 684 | 1,592 | 908 |
+
+"Moved" is last minus first, plus one for the first request itself. Nine of ten runs show
+900–1,080 more requests reaching the counter during the run than this job made. The devices
+that share this token all fire the same job in the same minute, which is the simplest
+explanation; a summary that cannot see some of its own calls is the other. This issue's
+"second defect" stays open for that reason, and the new `used_delta_same_window` field exists
+so the next reader does not have to reconstruct this table by hand.
 
 **The triggering fix did not change the per-repo cost.** `skipped_ignored` is 0 in every run,
 before and after the ignore-list edit, and the repo named in the issue title is not in this
 device's set at all.
 
 **What is cacheable.** Reading the call sites: the repo root and the `branches`, `labels`,
-`milestones`, `releases` and `pulls` lists build the same URL every run. The `issues` list carries
-`since=<now − 7 days>` at second precision, so its URL never repeats.
+`milestones`, `releases` and `pulls` lists build the same URL every run. The `issues` list
+carries `since=<now − 7 days>` at second precision, so its URL never repeats.
 
 ## Plan
 
 One phase, four changes, each behind tests written first. Source changes stay in the HTTP layer,
-its wiring, the config module and the CLI; the sync's own logic is not edited.
+its wiring, the config module and the CLI; the sync's own logic is not edited beyond passing
+two arguments through.
 
 ### 1. Conditional requests with cached-body replay (#62, completed)
 
-- **Store.** A forward-only migration adds `github_http_cache` (`url` primary key, `etag`, `body`,
-  `fetched_at`). Accessors live in the DB gateway; the store class opens the gateway per call.
-  It is a derived cache of the index DB, rebuilt by a refresh, so it follows the README's
-  forward-only rule and needs no down migration.
+- **Store.** A forward-only migration adds `github_http_cache` (`url` primary key, `etag`,
+  `body`, `fetched_at`). The store class lives in the DB gateway and opens the gateway per
+  call, so it never holds a connection, or a transaction, across a network request.
 - **Client.** `GitHubClient` gains an optional cache. For a cacheable URL `get_json` sends the
   stored ETag as `If-None-Match`; a 304 replays the stored body and returns it as if it were the
   response, so `paginate` and every caller see exactly what they see today. A 200 with an ETag
-  stores the body. A 304 whose cached body is missing or unparseable falls back to one plain GET.
-  `get` and `get_with_headers` are untouched: their callers branch on the status and read live
-  headers.
-- **Cacheable means:** the repo root and its `branches`, `labels`, `milestones`, `releases`,
-  `pulls` and `issues` list paths, with no `since` parameter. Per-item paths, `/user` and
-  time-varying URLs are never stored, which also bounds the table.
+  stores the body. A 304 whose cached body is missing or unparseable falls back to one plain
+  GET. `get` and `get_with_headers` are untouched: their callers branch on the status code and
+  read live headers.
+- **Cacheable means:** the GitHub API host, the repo root and its `branches`, `labels`,
+  `milestones`, `releases`, `pulls` and `issues` list paths, with no `since` parameter (a blank
+  one counts). Per-item paths, `/user` and time-varying URLs are never stored.
 - **Robustness.** Any cache error degrades to a plain request; the sync never fails because of
-  its cache. Bodies over 2 MiB are not stored. Entries unused for 30 days are pruned once per run.
-- **Wiring.** The hourly and daily refresh build one store per run and hand it to
-  `sync_github_repo`; the manual artifact sync and the test seam (`api_get_json`) are unchanged.
+  its cache. Bodies over 2 MiB are not stored. A 304 refreshes a timestamp only for the ETag it
+  actually validated.
+- **No pruning.** Nothing deletes from the cache. It is bounded by the watched set, and the
+  repository's rule for destructive operations has no exception for cache housekeeping.
+- **Wiring.** The refresh builds one store per run and hands it to every `sync_github_repo`
+  call; the manual artifact sync and the test seam (`api_get_json`) are unchanged.
 - **Summary.** The job summary reports `conditional_requests`, `cache_hits` and
   `cache_served_without_request` next to the existing `not_modified_requests`.
 
-### 2. Labels and milestones off the hourly wire
+### 2. Labels served from the cache for a day
 
-Those two tables are deleted and re-inserted on every sync, so the fetch cannot simply be skipped.
-Instead the client serves a cached `labels` or `milestones` body **without any request** while it
-is younger than `github_sync_metadata_max_age_hours` (default 24), then revalidates with a
-conditional request and refreshes the timestamp on a 304. The tables are rebuilt from the replayed
-body exactly as before. `github_labels` has no reader in this repository; `github_milestones` and
-`github_releases` feed only the on-demand release-readiness tool, which already tolerates a day of
-lag. Releases are **not** max-aged: they keep the always-revalidate rule.
+`github_labels` has no reader in this repository, and its table is deleted and re-inserted on
+every sync, so the fetch cannot simply be skipped. Instead the client serves a cached **labels**
+list without any request while it is younger than `github_sync_metadata_max_age_hours` (default
+24), then revalidates and refreshes the timestamp on a 304. The table is rebuilt from the
+replayed body exactly as before. Two limits keep the list coherent:
+
+- **Labels only.** Milestones keep always-revalidate. Release readiness reads them, a renamed or
+  closed milestone would otherwise be selected for up to a day, and an unchanged milestone is
+  already nearly free.
+- **Single-page lists only.** A labels list longer than one page always revalidates, page by
+  page. Under a max age, page 1 could be refreshed while page 2 was still a day old, and an
+  entry deleted upstream would then shift page 2's first row onto page 1: stitched together,
+  the list would hold that row twice and lose its last.
+- **Releases** are never max-aged.
 
 ### 3. Per-device start delay for the scheduled hourly run
 
-`github_sync_device_delay_minutes` (default 0, clamped to 0–45) is a device-local setting. When
-set, the hourly narrow-window refresh sleeps that long **before its first GitHub request**, so
-devices sharing a quota stop starting in the same minute. The gate is `artifact_sync_days`, which
-only the hourly job passes: the daily refresh, the CLI, the MCP tool and dry runs never wait. No
-plist or timer changes, so nothing needs a launchd reload. 45 is the ceiling because the job fires
-at :45 with a two-hour budget.
+`github_sync_device_delay_minutes` (default 0, clamped to 0–30) is a device-local setting. When
+set, the hourly narrow-window refresh sleeps that long after its local token lookup and **before
+its first GitHub request**, so devices sharing a quota stop starting in the same minute. The
+gate is `artifact_sync_days`, which only the hourly job passes: the daily refresh, the CLI, the
+MCP tool and dry runs never wait, and a missing token is reported at once rather than minutes
+late. No plist or timer changes, so nothing needs a launchd reload. 30 is the ceiling because the
+job fires every 60 minutes and a wait near an hour would run one refresh into the next.
 
 ### 4. Quota recorder
 
-- **In the job summary:** `rate_limit_headers.used_delta_same_window`, the change in GitHub's own
-  `x-ratelimit-used` between the first and last request of a run when both fall in one quota
-  window, and null when they do not. It is the shared counter's movement across the run, not this
-  job's spend, and it is what tells a reader whether `attempts` undercounts.
-- **A CLI command**, `rebalance github-quota-log`, samples the free `/rate_limit` endpoint and
-  appends one JSON line per sample to `temp/logs/github_quota.jsonl` (redirectable). Running it
-  under any scheduler is the operator's choice; no LaunchAgent is added.
+- **In the job summary:** `rate_limit_headers.used_delta_same_window`, the change in GitHub's
+  `x-ratelimit-used` from the first response to the last of a run when both fall in one quota
+  window, and null when they do not. It is the shared counter's movement — every client on the
+  token — not this job's spend; with no other client active it equals `attempts` minus the
+  requests GitHub did not count.
+- **A CLI command**, `rebalance github-quota-log`, samples the free `/rate_limit` endpoint,
+  appends one JSON line per sample to `temp/logs/github_quota.jsonl` (redirectable) and prints
+  each sample as it is taken. It is what GitHub *reports*; an enforced refusal can land on a
+  different window (GH-59), so a 403 is attributed by its own headers. Running it under any
+  scheduler is the operator's choice; no LaunchAgent is added.
 
-### Phase 0 spike — does GitHub actually answer 304, and is it free?
+## Independent review
 
-Protocol, fixed before it is run:
+Round 1 was a read-only Codex review of this branch through the consult harness; the verbatim
+transcript is `TESTS-RESULTS/2026-11-30+GH-373/qa/`. Its verdict was FAIL. Every finding was
+checked against the source before being accepted.
 
-1. `GET /repos/HiQS-Labs/rebalanceOS` and `GET /repos/HiQS-Labs/rebalanceOS/labels?per_page=100&page=1`
-   through the candidate client. Record status, `etag`, `x-ratelimit-used` and `x-ratelimit-remaining`.
-2. Repeat each request with `If-None-Match` set to the ETag just returned. Record the same fields.
-3. **Pass:** both repeats are 304, and `x-ratelimit-used` rises by exactly 2 across the four
-   requests. **Fail:** any 200 on a repeat (the ETag is not stable), or `used` rising by 4.
+| Finding | Verified | Disposition |
+|---|---|---|
+| Blocker: a repo named `labels` or `milestones` had its repo root served a day stale | Yes: a suffix match | **Fixed.** Slow metadata is now an exact path match on the labels segment after `owner/repo`. |
+| Blocker: pages of a multi-page list could be served at different ages, duplicating and losing rows | Yes: a new incoherence | **Fixed.** Max-age serving is for single-page lists only. |
+| Blocker: the new setters read the shared settings file non-strictly and could overwrite a damaged file | Yes: a data-loss hazard | **Fixed.** All three setters read strictly and surface the error; a test pins that the bytes are untouched. |
+| Blocker: the Phase 0 pass condition had an off-by-one baseline and no inconclusive outcome | Yes | **Fixed.** Protocol rewritten below with controls, a window check and a tested classifier. |
+| Blocker: the deployment checklist gave `--minutes` / `--enabled` options; the CLI takes positional arguments | Yes | **Fixed.** Commands corrected, and a test now runs every command in this doc. |
+| Should: a late 304 refreshed a newer entry's timestamp | Yes | **Fixed.** `touch` is keyed by the ETag it validated. |
+| Should: a late 200 could overwrite a newer entry | Yes | **Declined, recorded.** Last write wins until the next refresh revalidates it; the next conditional request then corrects it. See Risks. |
+| Should: the quota timeline is a sample of the reported window, not necessarily the enforced one | Yes | **Fixed** in the command's help, this doc and the runbook. |
+| Should: account for the milestone reader | Yes | **Fixed** by taking milestones out of max-age serving. |
+| Nit: an open-ended quota log retained and printed its whole history | Yes | **Fixed.** Samples stream; the command keeps a count. |
+| Also: a 45-minute delay leaves too little of the hour | Agreed | Ceiling lowered to 30. |
+| Also: automatic pruning sits awkwardly with the deletion rule | Agreed | Removed. |
 
-Cost: 2 quota points. The script and its raw output are kept in the campaign folder.
+## Phase 0 spike — does GitHub actually answer 304, and is it free?
+
+Protocol, fixed before it is run. Six requests through the candidate's own client, in order:
+
+| # | Request | Cost | Records |
+|---|---|---|---|
+| 0 | `GET /rate_limit` | free | `core.used`, `core.reset` (the window) |
+| 1 | `GET /repos/HiQS-Labs/rebalanceOS` | charged | status, `etag`, `x-ratelimit-resource`, `x-ratelimit-reset`, `x-ratelimit-used` |
+| 2 | `GET /repos/HiQS-Labs/rebalanceOS/labels?per_page=100&page=1` | charged | the same |
+| 3 | request 1 with `If-None-Match` | free? | the same, plus the ETag offered |
+| 4 | request 2 with `If-None-Match` | free? | the same, plus the ETag offered |
+| 5 | `GET /rate_limit` | free | `core.used` |
+
+The credential is the one the scheduled job uses; its *source* is recorded, never its value.
+The outcome is decided by `classify()` in `TESTS-RESULTS/2026-11-30+GH-373/scripts/spike.py`,
+from the six records alone:
+
+- **PASS:** both repeats are 304; every response is on the pre-control's `core` window (its
+  resource is `core` and its reset equals the control's); the counter rose by exactly one for
+  each charged request and not at all across the two conditional ones.
+- **FAIL:** a 200 carried no ETag; a repeat came back 200 (the validator is not stable); or the
+  counter rose after both conditional requests (a charged 304).
+- **INCONCLUSIVE:** anything else — the window rolled, a header is missing, another client on
+  the token moved the counter, a request failed. Rerun in a quieter minute; read as neither.
+
+The classifier is itself tested against one synthetic record set per outcome
+(`tests/test_gh373_spike_classifier.py`), so each verdict is something the instrument has been
+shown to produce. Cost: 2 quota points. A PASS settles the premise for these two URLs under
+these conditions; it does not measure what the fleet saves. That is A12, after rollout.
 
 ## Acceptance (falsifiable)
 
@@ -175,74 +241,91 @@ Each criterion names how it fails. Tests are written first and shown red.
 
 | # | Criterion | Shown by |
 |---|---|---|
-| A1 | A cached cacheable URL gets exactly one request carrying `If-None-Match`; a 304 returns the cached body and raises nothing. | Client test; red if the replay is removed (raises on 304). |
+| A1 | A cached cacheable URL gets exactly one request carrying `If-None-Match`; a 304 returns the cached body and raises nothing. | Client test, red if the replay is removed (raises on 304). |
 | A2 | A 200 with an ETag is stored through the gateway; a 200 without an ETag, an uncacheable URL, or a body over the cap is not stored. | Client and store tests. |
-| A3 | A 304 with a missing or corrupt cached body triggers one plain GET and returns that body. | Client test. |
-| A4 | Only the repo root and its six list paths, without `since`, are cacheable. `/user`, per-item paths and `since` URLs never carry `If-None-Match` and are never stored. | Predicate test, red if `since` is ignored. |
-| A5 | Labels and milestones cached under 24 h ago are served with **zero** requests; at 25 h they get one conditional request. Max age 0 always revalidates. A cached sync still fills `github_labels` and `github_milestones` with the same row counts as a fresh one. | Client and sync tests, red if the max-age branch is removed. |
+| A3 | A 304 with a missing, corrupt or `null` cached body triggers one plain GET and returns that body; an entry removed while the request is in flight is still replayed from the snapshot taken at lookup. | Client tests. |
+| A4 | Only the API host's repo root and its six list paths, without `since` (blank included), are cacheable. | Predicate test, red if `since` is ignored. |
+| A5 | A young single-page labels list is served with **zero** requests; past its max age it gets one conditional request; max age 0 always revalidates. Milestones and releases are never served from the cache. A multi-page labels list revalidates both pages and stays coherent when an entry is deleted upstream. A repo named `labels` has its root revalidated. A cached sync still fills `github_labels` with the same row count as a fresh one. | Client and sync tests. |
 | A6 | The summary reports `conditional_requests`, `cache_hits`, `cache_served_without_request`; `used_delta_same_window` equals last minus first inside one quota window and is null across two. | Attribution tests. |
-| A7 | `refresh_index(scope=["github"], artifact_sync_days=7)` sleeps N×60 s before the first GitHub request when the key is N. No sleep when the key is unset or 0, on a dry run, with GitHub out of scope, or without `artifact_sync_days`. Values clamp to 0–45; non-numeric falls back to 0. | Orchestrator and config tests with `time.sleep` patched. |
-| A8 | `rebalance github-quota-log` appends one JSON line per sample with `ts` and the `core`, `graphql`, `search` blocks; `--count` and `--interval` are honoured; a missing token exits non-zero with a message; no job-summary line is printed. | CLI tests with a fake client. |
+| A7 | With the key at N, the hourly shape sleeps N×60 s **after** the local token lookup and before the first GitHub request. No sleep when the key is unset or 0, on a dry run, with GitHub out of scope, without `artifact_sync_days`, or when the token is missing. Values clamp to 0–30; non-numeric falls back to 0. | Orchestrator and config tests with `time.sleep` patched and the steps recorded in order. |
+| A8 | `rebalance github-quota-log` appends one JSON line per sample with `ts` and the `core`, `graphql`, `search` blocks; `--count` and `--interval` are honoured; samples stream; a missing token exits 2; a GitHub failure exits 1; a fresh interpreter that runs the command prints no job-summary line at exit. | CLI tests, one of them in a subprocess. |
 | A9 | Migration 0011 creates `github_http_cache` on a fresh database and from version 10, and a second run is a no-op. | Migration test in the GH-375 pattern. |
-| A10 | Root suite green; `ruff check` and `ruff format --check` clean; `mypy src/` clean; the five ratchets unchanged; the scheduler-policy test green. | Gate receipts in the campaign folder. |
-| A11 | The Phase 0 spike passes against the live API. | `spike.txt` in the campaign folder. |
-| A12 | After deployment, the second scheduled run reports `conditional_requests` above zero and `not_modified_requests` as the majority of list calls, with stored row counts unchanged. | **Deployment check**, recorded on the PR after rollout; not a pre-merge gate. |
+| A10 | Root suite green; `ruff check` and `ruff format --check` clean; `mypy src/` clean; the five ratchets unchanged. | Gate receipts in the campaign folder. |
+| A11 | The Phase 0 spike is not INCONCLUSIVE against the live API, and its classifier gives PASS, FAIL and INCONCLUSIVE for the right synthetic inputs. | `spike.jsonl` and `spike.txt` in the campaign folder; classifier tests. |
+| A12 | After deployment, the second scheduled run reports `conditional_requests` in the hundreds with `not_modified_requests` as the majority, and stored row counts unchanged. | **Deployment check**, recorded on the PR after rollout; not a pre-merge gate. |
+| A13 | Every command written in this document runs, and the rollback commands restore the defaults. | A test extracts the commands from this file and invokes them. |
 
 ## Preflight bet check
 
-- **Assumption:** GitHub returns a strong ETag for the per-repo list endpoints and does not count a 304. If that is wrong, A11 fails before any code is relied on, and changes 1 and 2 are worth nothing.
-- **Assumption:** replaying yesterday's bytes is equivalent to re-fetching them. The list endpoints carry no run-specific fields; the sync's only per-run stamps are `fetched_at` and scan timestamps, which are set by the sync, not read from the body.
-- **Trade-off:** the first run after deployment writes the cache (one extra DB write per list call, and no quota saved); the savings start with the second run.
-- **Failure mode:** a cache key that collides would replay the wrong body. Keys are exact URLs including the query string, and the predicate admits only six list shapes.
+- **Assumption:** GitHub returns a strong ETag for the per-repo list endpoints and does not count a 304. If that is wrong, A11 fails before any code is relied on.
+- **Assumption:** replaying yesterday's bytes is equivalent to re-fetching them. The list endpoints carry no run-specific fields; the sync's only per-run stamps are `fetched_at` and scan timestamps, which it sets itself.
+- **Trade-off:** the first run after deployment fills the cache and saves nothing; the savings start with the next request to each warmed URL.
+- **Failure mode:** a cache key that collided would replay the wrong body. Keys are exact URLs including the query string, and the predicate admits six list shapes.
 
 ## Risks
 
 | Risk | Weight | Mitigation |
 |---|---|---|
-| A 304 replayed from a wrong or stale body | low | Keys are exact URLs; a 304 means byte-identical by HTTP semantics; missing or corrupt bodies fall back to a plain GET. |
-| The cache table grows | low | Only six list shapes per repo are stored; bodies over 2 MiB are skipped; entries unused for 30 days are pruned. |
-| Release readiness lags up to a day on milestones | low | It is an on-demand tool that already tolerated the daily refresh; the max age is a setting, and 0 restores hourly revalidation. |
-| A device delay makes the hourly data staler by up to 45 minutes | low | Opt-in per device; default 0; only the hourly narrow-window run waits. |
-| Shared-counter delta misread as this job's spend | medium | The field is named `used_delta_same_window` and documented as the shared counter; `attempts` stays the job's own count. |
+| A 304 replayed from a wrong or stale body | low | Keys are exact URLs; a 304 means byte-identical by HTTP semantics; an unusable body falls back to a plain GET. |
+| Two refreshes race on one cache row | low | The 06:30 daily and 06:45 hourly jobs can overlap. A late 304 cannot refresh an entry it did not validate. A late 200 can overwrite a newer entry; the next refresh's conditional request corrects it. |
+| The cache table grows | low | Only six list shapes per repo are stored; bodies over 2 MiB are skipped. Nothing prunes; an entry for a repo that left the watched set stays, inert. |
+| A device delay makes the hourly data up to 30 minutes staler | low | Opt-in per device; default 0; only the hourly narrow-window run waits. |
+| Shared-counter delta misread as this job's spend | medium | Named `used_delta_same_window` and documented as the shared counter; `attempts` stays the job's own count. |
+| A damaged settings file | low | The new setters read strictly and refuse to write; the operator is told the file is unreadable. |
 
 ## Post-merge and deployment checklist
 
 Nothing here needs a launchd reload or a plist edit. The scheduled jobs run `refresh_index` from
 the runtime checkout with `PYTHONPATH` pointing at its `src/`, so a fast-forward pull deploys the code.
 
-1. **Merge** to `development` (squash). In the same move, move this doc to `PROJECT/3-COMPLETED` and
-   mark the ledger row Completed, as the repo does after a merge.
-2. **On each device's runtime checkout:** `git pull --ff-only origin development`, then
+1. **Before rolling out, record the baseline** on each device: the latest
+   `github_http_job_summary` line from `temp/logs/github_sync_<date>.log` (attempts,
+   `not_modified_requests`) and the row counts of `github_branches`, `github_labels`,
+   `github_milestones` and `github_releases`.
+2. **Merge** to `development` (squash). In the same move, move this doc to
+   `PROJECT/3-COMPLETED`, fix the link the campaign summary makes to it, and mark the ledger row
+   Completed, as the repo does after a merge.
+3. **On each device's runtime checkout:** `git pull --ff-only origin development`, then
    `bash scripts/stack.sh status` to confirm the job is still bound to that checkout. No new
-   dependencies were added, so the virtualenv needs nothing.
-3. **First hourly run after the pull:** it applies migration 0011 on its own and fills the cache.
-   Expect `attempts` in line with today (about 700 on the reporting device) and
-   `conditional_requests: 0`. Check `temp/logs/github_sync_<date>.log` for a `github_http_job_summary` line.
-4. **Second hourly run:** expect `conditional_requests` near the number of list calls (about 530
-   on the reporting device) and `not_modified_requests` to be the majority of them. Compare
-   `github_branches`, `github_labels`, `github_milestones` and `github_releases` row counts with
-   before the pull: they must match.
-5. **Stagger the devices.** Give each device a different value, for example
-   `rebalance config set-github-sync-device-delay --minutes 0` on one, `--minutes 30` on the next,
-   `--minutes 45` on the third. The next hourly run on each device picks it up; nothing to reload.
-6. **When tracing a burst,** run `rebalance github-quota-log --interval 60 --count 0` in a terminal
-   on one device and read `temp/logs/github_quota.jsonl`. Compare each device's
-   `used_delta_same_window` with its own `attempts`: a large gap with no other client active is the
-   undercount this issue calls its second defect.
-7. **Record the after-numbers** on the issue and on the cross-project tracking issue: attempts,
+   dependencies were added, so the virtualenv needs nothing. Run the commands below from that
+   same checkout, so they use its settings file.
+4. **First refresh after the pull** (whichever runs first: a scheduled job or a manual one; any
+   non-dry orchestrated refresh): it applies migration 0011 before its collectors run. The
+   first GitHub pass fills the cache as each list answers. Expect `attempts` in line with today
+   (about 700 on the reporting device) and `conditional_requests: 0`.
+5. **Second hourly run:** expect `cache_served_without_request` near the number of watched
+   repos (about 87), `conditional_requests` in the hundreds (about 450 on the reporting device:
+   repo root, branches, releases, pulls and milestones), and `not_modified_requests` to be the
+   majority of those on a quiet hour. The `issues` list stays unconditional (about 90 calls).
+   Compare the four row counts with step 1: they must match.
+6. **Stagger the devices.** Give each device a different value, for example
+   `rebalance config set-github-sync-device-delay 0` on one,
+   `rebalance config set-github-sync-device-delay 15` on the next,
+   `rebalance config set-github-sync-device-delay 30` on the third. Confirm with
+   `rebalance config get-github-sync-device-delay`. The next hourly run on each device picks it
+   up; nothing to reload.
+7. **When tracing a burst,** run `rebalance github-quota-log --interval 60 --count 0` in a
+   terminal on one device and read `temp/logs/github_quota.jsonl`. It shows what GitHub reports;
+   if a refusal lands on another window, read that response's own headers. Then compare each
+   device's `used_delta_same_window` with its own `attempts`: a large gap with no other client
+   active is the undercount this issue calls its second defect.
+8. **Record the after-numbers** on the issue and on the cross-project tracking issue: attempts,
    conditional requests, 304s, and the shared counter's drop across the `:45` window.
-8. **Rollback.** Revert the merge commit. The cache table can stay; it is inert. Without a revert:
-   `rebalance config set-github-sync-conditional-requests --enabled false` turns changes 1 and 2
-   off, and a device delay of 0 turns change 3 off.
+9. **Rollback.** Revert the merge commit. The cache table can stay; it is inert. Without a
+   revert, `rebalance config set-github-sync-conditional-requests false` turns changes 1 and 2
+   off (confirm with `rebalance config get-github-sync-conditional-requests`), and
+   `rebalance config set-github-sync-device-delay 0` turns change 3 off.
 
 ## Follow-ups
 
-- **Make the issues list cacheable.** It is 90 of 705 calls. The pulls list already applies its
-  cutoff client-side (`stop_updated_before`); doing the same for issues would give it a stable URL.
-  Left out of this effort to keep it to the HTTP layer.
+- **Make the issues list cacheable.** It is about 90 of 700 calls. The pulls list already applies
+  its cutoff client-side (`stop_updated_before`); doing the same for issues would give it a stable URL.
 - **#62's remaining parts:** activity-tiered cadence and a pre-emptive pause when quota is low.
 - **A durable timeline.** If the quota log proves useful, decide whether an existing frequent job
   should append a sample, rather than adding a LaunchAgent.
+- **The second defect.** With `used_delta_same_window` on every device, compare each device's
+  delta with its attempts in a quiet window. A gap that survives is a summary that cannot see
+  some of its own calls.
 
 ## Rating
 

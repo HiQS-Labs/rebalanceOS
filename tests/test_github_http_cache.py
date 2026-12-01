@@ -60,17 +60,20 @@ class _ScriptedGitHub:
         self.reset = RESET
 
     def serve(self, url: str, payload: object, etag: str) -> None:
-        path = urlsplit(url).path
-        self.payloads[path] = json.dumps(payload).encode()
-        self.etags[path] = etag
+        """Serve *payload* for a URL. A URL with a query string is matched exactly, so pages
+        of one list can differ; a bare path matches every query on that path."""
+        key = url if "?" in url else urlsplit(url).path
+        self.payloads[key] = json.dumps(payload).encode()
+        self.etags[key] = etag
 
     def __call__(self, req, timeout=None):
         url = req.full_url
         path = urlsplit(url).path
         inm = req.get_header("If-none-match")
         self.calls.append((url, inm))
-        assert path in self.payloads, f"scripted GitHub has no payload for {path}"
-        etag = self.etags.get(path, "")
+        key = url if url in self.payloads else path
+        assert key in self.payloads, f"scripted GitHub has no payload for {url}"
+        etag = self.etags.get(key, "")
         if inm is not None and etag and inm == etag:
             raise urllib.error.HTTPError(
                 url,
@@ -82,7 +85,7 @@ class _ScriptedGitHub:
         self.used += 1  # GitHub counts a 200 and does not count a 304
         return _Response(
             {"etag": etag, "x-ratelimit-used": str(self.used), "x-ratelimit-reset": self.reset},
-            self.payloads[path],
+            self.payloads[key],
         )
 
 
@@ -99,10 +102,11 @@ class _MemoryStore:
         self.puts += 1
         self.rows[url] = HttpCacheEntry(etag, body, fetched_at)
 
-    def touch(self, url: str, fetched_at: str) -> None:
+    def touch(self, url: str, etag: str, fetched_at: str) -> None:
         self.touches += 1
         old = self.rows[url]
-        self.rows[url] = HttpCacheEntry(old.etag, old.body, fetched_at)
+        if old.etag == etag:  # only the entry the 304 actually validated
+            self.rows[url] = HttpCacheEntry(old.etag, old.body, fetched_at)
 
 
 class _Clock:
@@ -220,7 +224,7 @@ def test_second_fetch_sends_if_none_match_and_replays_the_cached_body(github, cl
     data = client.get_json(REPO)
 
     assert data == {"default_branch": "main", "open_issues_count": 0}
-    assert github.calls[1] == (REPO, '"repo-1"')
+    assert github.calls == [(REPO, None), (REPO, '"repo-1"')]  # exactly one request each time
     assert store.puts == 1  # a 304 writes nothing
     assert github.used == 101  # one counted request, the 304 was free
     assert client.request_summary()["rate_limit_headers"]["used_delta_same_window"] == 0
@@ -239,14 +243,19 @@ def test_changed_list_is_refetched_and_restored(github, clock) -> None:
 
 
 def test_paginate_replays_every_page(github, clock) -> None:
+    page_1, page_2 = f"{REPO}/labels?per_page=100&page=1", f"{REPO}/labels?per_page=100&page=2"
+    github.serve(page_1, [{"name": f"label-{n}"} for n in range(100)], '"labels-p1"')
+    github.serve(page_2, [{"name": "label-100"}], '"labels-p2"')
     store = _MemoryStore()
     client = _client(store)
     first = client.paginate(f"{REPO}/labels")
     second = client.paginate(f"{REPO}/labels")
 
-    assert first == second == [{"name": "bug", "color": "ff0000"}]
-    assert [inm for _, inm in github.calls] == [None, '"labels-1"']
-    assert store.rows[LABELS_PAGE_1].etag == '"labels-1"'
+    assert len(first) == len(second) == 101
+    assert [label["name"] for label in first] == [label["name"] for label in second]
+    assert [inm for _, inm in github.calls] == [None, None, '"labels-p1"', '"labels-p2"']
+    assert store.rows[page_1].etag == '"labels-p1"'
+    assert store.rows[page_2].etag == '"labels-p2"'
 
 
 def test_real_errors_still_raise(github, clock) -> None:
@@ -277,6 +286,27 @@ def test_304_with_an_unusable_cached_body_falls_back_to_one_plain_get(github, cl
     assert data == {"default_branch": "main", "open_issues_count": 0}
     assert github.calls == [(REPO, '"repo-1"'), (REPO, None)]
     assert json.loads(store.rows[REPO].body) == data
+
+
+def test_an_entry_evicted_while_the_request_is_in_flight_still_answers_its_304(github, clock, monkeypatch) -> None:
+    store = _MemoryStore()
+    client = _client(store)
+    client.get_json(REPO)
+    live_request = client._request
+
+    def _evicting_request(url, etag=None):
+        store.rows.clear()  # something else removed the row while GitHub was answering
+        return live_request(url, etag=etag)
+
+    monkeypatch.setattr(client, "_request", _evicting_request)
+    data = client.get_json(REPO)
+
+    assert data == {"default_branch": "main", "open_issues_count": 0}
+    assert len(github.calls) == 2  # the snapshot taken at lookup is replayed; no third request
+
+
+def test_a_blank_since_parameter_is_still_time_varying() -> None:
+    assert not is_conditional_cacheable(f"{REPO}/issues?per_page=100&page=1&state=all&since=")
 
 
 def test_cache_errors_degrade_to_a_plain_request(github, clock) -> None:
@@ -334,10 +364,14 @@ def test_body_without_an_etag_or_over_the_cap_is_not_stored(github, clock) -> No
     assert store.rows == {}
 
 
-# ---------------------------------------------------------------- A5: labels and milestones off the hourly wire
+# ---------------------------------------------------------------- A5: labels off the hourly wire
+#
+# Labels only. Milestones have a production reader (release readiness) that would see a
+# renamed or closed milestone a day late, and they are rare enough that plain conditional
+# revalidation already makes them nearly free.
 
 
-def test_labels_and_milestones_under_max_age_are_served_without_any_request(github, clock) -> None:
+def test_labels_under_max_age_are_served_without_any_request_while_milestones_revalidate(github, clock) -> None:
     store = _MemoryStore()
     client = _client(store, slow_metadata_max_age_seconds=DAY)
     client.get_json(LABELS_PAGE_1)
@@ -354,8 +388,66 @@ def test_labels_and_milestones_under_max_age_are_served_without_any_request(gith
     assert milestones == []
     assert repo["default_branch"] == "main"
     new_calls = github.calls[len(before) :]
-    assert [url for url, _ in new_calls] == [REPO]  # labels and milestones: no request at all
-    assert new_calls[0][1] == '"repo-1"'  # releases-style endpoints always revalidate
+    assert [url for url, _ in new_calls] == [MILESTONES, REPO]  # labels: no request at all
+    assert [inm for _, inm in new_calls] == ['"milestones-1"', '"repo-1"']  # the rest always revalidates
+
+
+@pytest.mark.parametrize(
+    ("url", "slow"),
+    [
+        (f"{REPO}/labels?per_page=100&page=1", True),
+        (f"{REPO}/labels", True),
+        (f"{API}/repos/acme/labels", False),  # a repo named "labels": this is its repo root
+        (f"{API}/repos/acme/labels?per_page=100&page=1", False),
+        (f"{API}/repos/acme/labels/labels?per_page=100&page=1", True),  # ...and this is its labels list
+        (f"{API}/repos/acme/milestones", False),
+        (MILESTONES, False),  # milestones revalidate
+        (f"{REPO}/releases?per_page=100&page=1", False),
+        (f"{REPO}/branches?per_page=100&page=1", False),
+        (f"{REPO}/issues?per_page=100&page=1&state=all", False),
+        (f"{REPO}/issues/7/labels", False),  # not a repo list
+        (f"{API}/user/labels", False),
+    ],
+)
+def test_slow_metadata_is_exactly_the_labels_list_of_a_repo(url: str, slow: bool) -> None:
+    assert _http.is_slow_metadata(url) is slow
+
+
+def test_the_repo_root_of_a_repo_named_labels_revalidates_under_max_age(github, clock) -> None:
+    root = f"{API}/repos/acme/labels"
+    github.serve(root, {"default_branch": "main", "open_issues_count": 0}, '"root-1"')
+    client = _client(_MemoryStore(), slow_metadata_max_age_seconds=DAY)
+    client.get_json(root)
+    clock.advance(60)
+
+    github.serve(root, {"default_branch": "development", "open_issues_count": 3}, '"root-2"')
+    data = client.get_json(root)
+
+    assert data["default_branch"] == "development"  # not a day-stale copy
+    assert [inm for _, inm in github.calls] == [None, '"root-1"']
+
+
+def test_a_multipage_labels_list_is_never_served_from_the_cache(github, clock) -> None:
+    # A list longer than one page cannot be served page by page at different ages: if page 1
+    # is refreshed while page 2 is a day old, an entry deleted upstream shifts page 2's first
+    # row onto page 1, and the two stitched pages duplicate that row and lose the last one.
+    page_1, page_2 = f"{REPO}/labels?per_page=100&page=1", f"{REPO}/labels?per_page=100&page=2"
+    github.serve(page_1, [{"name": f"label-{n}"} for n in range(100)], '"labels-p1"')
+    github.serve(page_2, [{"name": "label-100"}], '"labels-p2"')
+    client = _client(_MemoryStore(), slow_metadata_max_age_seconds=DAY)
+    first = client.paginate(f"{REPO}/labels")
+    clock.advance(60)  # every page is still young
+    github.serve(page_1, [{"name": f"label-{n + 1}"} for n in range(100)], '"labels-p1b"')  # label-0 deleted
+    github.serve(page_2, [], '"labels-p2b"')
+    second = client.paginate(f"{REPO}/labels")
+
+    assert len(first) == 101 and len(second) == 100
+    assert len({label["name"] for label in second}) == 100  # no duplicate from a stale page 2
+    # Both pages were revalidated together: each offered its stored ETag, neither was served
+    # from the cache although both were young.
+    assert [inm for _, inm in github.calls[2:]] == ['"labels-p1"', '"labels-p2"']
+    summary = client.request_summary()
+    assert (summary["cache_served_without_request"], summary["cache_hits"]) == (0, 0)
 
 
 def test_labels_over_max_age_are_revalidated_and_refreshed(github, clock) -> None:
@@ -450,11 +542,12 @@ def test_sync_repopulates_its_tables_from_replayed_bodies(tmp_path, monkeypatch,
         1,
     )
     later = github.calls[after_first:]
-    # Labels and milestones came from the cache without a request; the rest was revalidated.
-    assert not any("/labels" in url or "/milestones" in url for url, _ in later)
+    # Labels came from the cache without a request; everything else was revalidated.
+    assert not any("/labels" in url for url, _ in later)
     assert sorted(url.rsplit("/", 1)[-1].split("?")[0] for url, _ in later) == [
         "branches",
         "issues",
+        "milestones",
         "pulls",
         "releases",
         "widgets",
@@ -472,7 +565,7 @@ def test_sync_repopulates_its_tables_from_replayed_bodies(tmp_path, monkeypatch,
 # ---------------------------------------------------------------- A2: the SQLite store
 
 
-def test_sqlite_store_round_trip_touch_prune_and_missing_table(tmp_path, clock) -> None:
+def test_sqlite_store_round_trip_touch_and_missing_table(tmp_path) -> None:
     db_path = tmp_path / "rebalance.db"
     missing = GithubHttpCache(db_path)
     assert missing.get(REPO) is None  # no table yet: degrade, do not raise
@@ -488,15 +581,28 @@ def test_sqlite_store_round_trip_touch_prune_and_missing_table(tmp_path, clock) 
     assert store.get(REPO) == HttpCacheEntry('"repo-2"', '{"a": 2}', "2026-11-02T00:00:00+00:00")
     assert store.count() == 2
 
-    store.touch(REPO, "2026-11-30T12:00:00+00:00")
+    store.touch(REPO, '"repo-2"', "2026-11-30T12:00:00+00:00")
     assert store.get(REPO).fetched_at == "2026-11-30T12:00:00+00:00"
 
-    assert store.prune_before("2026-11-15T00:00:00+00:00") == 0
-    clock.advance(DAY)
-    assert store.prune_before(_http.prune_cutoff_iso(days=30)) == 0
-    clock.advance(31 * DAY)
-    assert store.prune_before(_http.prune_cutoff_iso(days=30)) == 2
-    assert store.count() == 0
+
+def test_a_late_304_cannot_refresh_an_entry_it_did_not_validate(tmp_path) -> None:
+    # The hourly refresh offers ETag A; the daily refresh replaces the row with B; the hourly
+    # refresh's 304 for A arrives last. It must not make B look freshly confirmed.
+    db_path = tmp_path / "rebalance.db"
+    with db_connection(db_path) as conn:
+        run_migrations(conn)
+    store = GithubHttpCache(db_path)
+    store.put(REPO, '"A"', '{"v": 1}', "2026-11-30T12:00:00+00:00")
+    store.put(REPO, '"B"', '{"v": 2}', "2026-11-30T12:05:00+00:00")
+
+    store.touch(REPO, '"A"', "2026-11-30T12:06:00+00:00")
+    assert store.get(REPO) == HttpCacheEntry('"B"', '{"v": 2}', "2026-11-30T12:05:00+00:00")
+
+    store.touch(REPO, '"B"', "2026-11-30T12:07:00+00:00")
+    assert store.get(REPO).fetched_at == "2026-11-30T12:07:00+00:00"
+
+    assert store.touch(REPO, '"gone"', "2026-11-30T12:08:00+00:00") is False  # nothing matched
+    assert not hasattr(store, "prune_before")  # nothing deletes from the cache automatically
 
 
 def test_migration_0011_fresh_and_from_0010(tmp_path: Path) -> None:

@@ -14,14 +14,14 @@
 
 ### Added
 
-- `rebalance github-quota-log` samples the GitHub API quota, a free endpoint that GitHub does not count, into an append-only timeline. Several devices and every app token on one account share that quota; this is the record that shows when it dropped and how fast. It schedules nothing: run it in a terminal when tracing a burst.
-- Three device-local settings for what the GitHub refresh spends, each with a get and a set command under `rebalance config`: whether conditional requests are on, how many hours cached labels and milestones are served before being checked again, and how many minutes the hourly refresh waits before its first GitHub request.
-- The hourly GitHub refresh's job summary now reports how many requests were conditional, how many came back unchanged, how many were served from the cache without a request, and how far GitHub's own shared counter moved across the run. That last number is every client's, not the job's; a large gap against the job's own request count is what an undercount looks like.
+- `rebalance github-quota-log` samples the quota GitHub reports for this token, through a free endpoint that GitHub does not count, into an append-only timeline. Several devices and every app token on one account share that quota; this is the record that shows when GitHub says it dropped and how fast. It shows what GitHub reports, which is not always the window a refusal is enforced on, so a refusal is attributed by its own headers. It schedules nothing: run it in a terminal when tracing a burst.
+- Three device-local settings for what the GitHub refresh spends, each with a get and a set command under `rebalance config`: whether conditional requests are on, how many hours a cached labels list is served before being checked again, and how many minutes (at most 30) the hourly refresh waits before its first GitHub request. Each setter refuses to write when the shared settings file cannot be read, so a damaged file is reported rather than replaced.
+- The hourly GitHub refresh's job summary now reports how many requests were conditional, how many came back unchanged, how many were served from the cache without a request, and how far GitHub's shared counter moved from the run's first response to its last. That last number is every client's, not the job's; a large gap against the job's own request count is what an undercount looks like.
 
 ### Changed
 
-- The GitHub refresh asks GitHub whether each per-repo list changed before downloading it, and reuses the stored copy when GitHub says it did not. An unchanged list no longer uses quota. What the tables hold is the same, and the first refresh after this change fills the cache, so the saving starts with the second.
-- Label and milestone lists are served from that cache for a day before being checked again, instead of being fetched on every hourly refresh. The release-readiness tool reads them on demand and already tolerated a day of lag.
+- The GitHub refresh asks GitHub whether each per-repo list changed before downloading it, and reuses the stored copy when GitHub says it did not. An unchanged list no longer uses quota. What the tables hold is the same, and the first refresh after this change fills the cache, so the saving starts with the next one.
+- A repo's labels list is served from that cache for a day before being checked again, instead of being fetched on every hourly refresh. Only a single-page list is served this way; a longer one, and every other list, is checked on each refresh.
 - Devices that share one GitHub quota can start the hourly refresh at different minutes through a per-device setting, so their runs stop landing on the counter together. No scheduled job changes and nothing needs reloading.
 
 ### Fixed

@@ -410,15 +410,17 @@ def github_quota_log(
         None, "--log-file", help="Append here instead of temp/logs/github_quota.jsonl"
     ),
 ) -> None:
-    """Sample the GitHub API quota (a free endpoint) and append a timeline to a local log (GH-373).
+    """Sample the quota GitHub reports for this token (a free endpoint) into a timeline (GH-373).
 
     Several devices and every app token on one account share one quota. This is the
-    timeline that shows when it dropped and how fast. It schedules nothing: run it in a
-    terminal when tracing a burst, with --count 0 to keep going.
+    timeline that shows when GitHub says it dropped and how fast. It is what the free
+    /rate_limit endpoint reports at each sample; an enforced refusal can land on a
+    different window, so attribute a 403 by that response's own headers. It schedules
+    nothing: run it in a terminal when tracing a burst, with --count 0 to keep going.
     """
     from rebalance.ingest._http import GitHubHTTPError
     from rebalance.ingest.config import get_github_token
-    from rebalance.ingest.github_quota import quota_log_path, record_quota_samples
+    from rebalance.ingest.github_quota import format_quota_sample, quota_log_path, record_quota_samples
 
     token = (get_github_token() or "").strip()
     if not token:
@@ -426,14 +428,16 @@ def github_quota_log(
         raise typer.Exit(2)
     target = log_file or quota_log_path()
     try:
-        samples = record_quota_samples(token, log_path=target, count=count, interval=interval)
+        # Each sample is printed as it is taken, so an open-ended run streams instead of
+        # holding a history to dump when it is stopped.
+        taken = record_quota_samples(
+            token,
+            log_path=target,
+            count=count,
+            interval=interval,
+            on_sample=lambda sample: typer.echo(format_quota_sample(sample)),
+        )
     except GitHubHTTPError as exc:
         typer.echo(f"GitHub quota lookup failed: {exc.status} {exc.url}")
         raise typer.Exit(1) from exc
-    for sample in samples:
-        core = sample["resources"]["core"]
-        graphql = sample["resources"]["graphql"]
-        typer.echo(
-            f"{sample['ts']}  core {core.get('remaining')}/{core.get('limit')}  graphql {graphql.get('remaining')}/{graphql.get('limit')}"
-        )
-    typer.echo(f"Appended {len(samples)} sample(s) to {target}")
+    typer.echo(f"Appended {taken} sample(s) to {target}")
