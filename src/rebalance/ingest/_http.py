@@ -124,35 +124,36 @@ def is_slow_metadata(url: str) -> bool:
 def is_cache_only_eligible(url: str, cached_body: Any) -> bool:
     """Whether a young slow-metadata entry may be answered with no request at all.
 
-    Only a labels list that is a single page. A page other than the first, or a full first
-    page that may be followed by another, belongs to a multi-page list: its pages are
-    requested one after another, so under a max age page 1 could be refreshed while page 2
-    is still a day old, and an entry deleted upstream would then shift page 2's first row
-    onto page 1. Stitched together, the list would hold that row twice and lose its last.
-    Multi-page lists always revalidate, page by page, as before.
+    Only a labels list that is provably a single page: the first page, requested with an
+    explicit page size, whose cached body is a list shorter than that size. Anything else
+    belongs to a list that may have more pages. Its pages are requested one after another,
+    so under a max age page 1 could be refreshed while page 2 was still a day old, and an
+    entry deleted upstream would then shift page 2's first row onto page 1. Stitched
+    together, the list would hold that row twice and lose its last. Without a page size in
+    the URL the client cannot tell a complete list from a full page, so that too revalidates.
     """
-    if not is_slow_metadata(url):
+    if not is_slow_metadata(url) or not isinstance(cached_body, list):
         return False
     query = dict(parse_qsl(_split(url).query, keep_blank_values=True))
     if query.get("page", "1") != "1":
         return False
     per_page = query.get("per_page", "")
-    if per_page.isdigit() and isinstance(cached_body, list) and len(cached_body) >= int(per_page):
-        return False
-    return True
+    return per_page.isdigit() and int(per_page) > 0 and len(cached_body) < int(per_page)
 
 
 class HttpCacheStore(Protocol):
     """What the client needs from a conditional-request store.
 
-    ``get`` returns ``(etag, body, fetched_at)`` for a URL or None. ``touch`` records that
-    GitHub reconfirmed *etag* at *fetched_at* and returns whether a matching entry existed.
-    The SQLite implementation is ``ingest/db/github_http_cache.py``.
+    ``get`` returns ``(etag, body, fetched_at)`` for a URL or None. ``put`` stores or replaces
+    the response for a URL and returns whether it did; with ``observed_at`` (when GitHub
+    generated the response) it leaves a row that was generated later alone. ``touch`` records
+    that GitHub reconfirmed *etag* at *fetched_at* and returns whether a matching entry
+    existed. The SQLite implementation is ``ingest/db/github_http_cache.py``.
     """
 
     def get(self, url: str) -> tuple[str, str, str] | None: ...
 
-    def put(self, url: str, etag: str, body: str, fetched_at: str) -> None: ...
+    def put(self, url: str, etag: str, body: str, fetched_at: str, observed_at: float | None = None) -> bool: ...
 
     def touch(self, url: str, etag: str, fetched_at: str) -> bool: ...
 
@@ -175,15 +176,20 @@ def _age_seconds(fetched_at: str, now: Any) -> float:
 
 
 def _used_delta_same_window(first: dict[str, str | int] | None, last: dict[str, str | int] | None) -> int | None:
-    """Change in GitHub's own ``x-ratelimit-used`` between two samples in one quota window.
+    """Change in GitHub's own ``x-ratelimit-used`` from a run's first response to its last.
 
-    None when either sample is missing, the two fall in different windows, or a value is not
-    numeric. This is the shared counter's movement — every client on the token — not one
-    job's spend; it exists so a reader can tell whether ``attempts`` undercounts.
+    None when either sample is missing, the two fall in different windows or on different
+    quota resources (GH-59: a response can be enforced on another window that shares the
+    reset epoch), or a value is not numeric. This is the shared counter's movement, every
+    client on the token, measured after the first response: on a quiet token it equals
+    ``attempts - not_modified_requests - 1``, the job's own charged requests. A gap beyond
+    that is another client, or calls this summary cannot see.
     """
     if not first or not last:
         return None
     if not first.get("reset") or str(first["reset"]) != str(last.get("reset")):
+        return None
+    if first.get("resource") != last.get("resource"):
         return None
     try:
         return int(str(last["used"])) - int(str(first["used"]))
@@ -288,6 +294,7 @@ class _RequestAttribution:
             "remaining": headers.get("x-ratelimit-remaining", ""),
             "used": headers.get("x-ratelimit-used", ""),
             "reset": headers.get("x-ratelimit-reset", ""),
+            "resource": headers.get("x-ratelimit-resource", ""),
         }
         with _ATTRIBUTION_LOCK:
             if self.rate_limit_first is None:
@@ -330,7 +337,10 @@ class _RequestAttribution:
                     "used_delta_same_window": _used_delta_same_window(self.rate_limit_first, self.rate_limit_last),
                 },
                 "rate_limit_note": "Header values are samples, not a per-job quota delta.",
-                "used_delta_note": "Shared counter across the run window (all clients on this token), not this job's spend.",
+                "used_delta_note": (
+                    "Shared counter from the run's first response to its last (all clients on this token), "
+                    "not this job's spend. On a quiet token it equals attempts - not_modified_requests - 1."
+                ),
             }
 
     def emit_summary(self) -> None:
@@ -603,7 +613,6 @@ class GitHubClient:
 
     def _get_json_cached(self, url: str, cache: HttpCacheStore) -> Any:
         """:meth:`get_json` for a cacheable URL: offer the stored ETag, replay on 304."""
-        now = time_ops.now_iso()
         entry = self._cache_call(cache.get, url)
         slow = self._slow_metadata_max_age_seconds > 0 and is_slow_metadata(url)
         if (
@@ -625,7 +634,7 @@ class GitHubClient:
                 if slow:
                     # Keyed by the ETag this 304 validated: a later entry that replaced it
                     # in the meantime was confirmed by its own response, not by this one.
-                    self._cache_call(cache.touch, url, entry[0], now)
+                    self._cache_call(cache.touch, url, entry[0], time_ops.now_iso())
                 return replayed
             # GitHub confirmed an ETag for a body we cannot replay. Never surface the
             # 304: ask once more, plainly, and store what comes back.
@@ -634,7 +643,17 @@ class GitHubClient:
             etag = headers.get("etag") or ""
             # Characters never outnumber bytes, so the cheap check comes first.
             if etag and len(body) <= MAX_CACHEABLE_BODY_BYTES and len(body.encode()) <= MAX_CACHEABLE_BODY_BYTES:
-                self._cache_call(cache.put, url, etag, body, now)
+                # observed_at is when GitHub generated this response. Two refreshes can
+                # share one database and answer out of turn; the store keeps whichever
+                # response was generated later, so a late older one cannot win.
+                self._cache_call(
+                    cache.put,
+                    url,
+                    etag,
+                    body,
+                    time_ops.now_iso(),
+                    time_ops.http_date_epoch(headers.get("date")),
+                )
         return self._json_or_raise(url, status, data, headers, body)
 
     def _json_or_raise(self, url: str, status: int, data: Any, headers: dict[str, str], body: str) -> Any:

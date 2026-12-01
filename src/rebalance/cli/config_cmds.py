@@ -1064,5 +1064,8 @@ def config_set_github_sync_conditional_requests(
     """Turn conditional requests in the GitHub sync on or off."""
     from rebalance.ingest.config import set_github_sync_conditional_requests_enabled
 
-    set_github_sync_conditional_requests_enabled(enabled)
+    try:
+        set_github_sync_conditional_requests_enabled(enabled)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
     typer.echo(f"[+] set github_sync_conditional_requests_enabled={enabled}")

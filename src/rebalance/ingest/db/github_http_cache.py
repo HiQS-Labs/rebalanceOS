@@ -1,13 +1,13 @@
 """Conditional-request cache for the GitHub sync (GH-373).
 
-One row per exact request URL: the ETag GitHub last returned, the body it came with, and when
-GitHub last confirmed it. Written only through :class:`GithubHttpCache`, which the orchestrator
+One row per exact request URL: the ETag GitHub last returned, the body it came with, when
+GitHub last confirmed it, and when GitHub generated it. Written only through :class:`GithubHttpCache`, which the orchestrator
 hands to the shared HTTP client for the length of one refresh. A derived cache of this index:
 safe to drop, and the next refresh refills it.
 
-Nothing here deletes. The table is bounded by the watched set (only six list shapes per repo
-are ever stored), and the repository's rule for destructive operations has no exception for
-cache housekeeping, so an entry for a repo that left the watched set simply stays.
+Nothing here deletes. The table is bounded by the set of repos ever watched (only six list
+shapes per repo are ever stored), and the repository's rule for destructive operations has no
+exception for cache housekeeping, so an entry for a repo that left the watched set simply stays.
 """
 
 from __future__ import annotations
@@ -49,16 +49,35 @@ class GithubHttpCache:
             ).fetchone()
         return HttpCacheEntry(row[0], row[1], row[2]) if row else None
 
-    def put(self, url: str, etag: str, body: str, fetched_at: str) -> None:
-        """Store or replace the cached response for *url*."""
+    def put(self, url: str, etag: str, body: str, fetched_at: str, observed_at: float | None = None) -> bool:
+        """Store or replace the cached response for *url*; return whether the row now holds it.
+
+        With *observed_at* (when GitHub generated the response, from its ``Date`` header) an
+        existing row generated later is left alone. The daily and the hourly refresh share
+        this database and can answer out of turn, and a late older response must not become
+        the copy that is served from the cache for a day.
+        """
         with db_connection(self._database_path) as conn:
             if not table_exists(conn, HTTP_CACHE_TABLE):
-                return
-            conn.execute(
-                f"INSERT OR REPLACE INTO {HTTP_CACHE_TABLE} (url, etag, body, fetched_at) VALUES (?, ?, ?, ?)",
-                (url, etag, body, fetched_at),
+                return False
+            cursor = conn.execute(
+                f"""
+                INSERT INTO {HTTP_CACHE_TABLE} (url, etag, body, fetched_at, observed_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(url) DO UPDATE SET
+                    etag = excluded.etag,
+                    body = excluded.body,
+                    fetched_at = excluded.fetched_at,
+                    observed_at = excluded.observed_at
+                WHERE excluded.observed_at IS NULL
+                   OR {HTTP_CACHE_TABLE}.observed_at IS NULL
+                   OR excluded.observed_at >= {HTTP_CACHE_TABLE}.observed_at
+                """,
+                (url, etag, body, fetched_at, observed_at),
             )
+            replaced = cursor.rowcount > 0
             conn.commit()
+        return replaced
 
     def touch(self, url: str, etag: str, fetched_at: str) -> bool:
         """Record that GitHub reconfirmed *etag* for *url* at *fetched_at*; return whether it did.

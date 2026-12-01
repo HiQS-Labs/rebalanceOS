@@ -402,9 +402,10 @@ GitHub artifacts (writer: github_knowledge.py; schema in `ingest/db/`)
 
 GitHub HTTP cache (writer: ingest/_http.py, through db/github_http_cache.py; GH-373)
   github_http_cache          — per exact list URL, the ETag GitHub last returned and the
-                               body it came with; replayed when GitHub answers 304, so an
-                               unchanged list costs no quota. A derived cache: safe to drop,
-                               the next refresh refills it.
+                               body it came with, ordered by GitHub's `Date` so an out-of-turn
+                               response cannot replace a newer one; replayed when GitHub
+                               answers 304, so an unchanged list costs no quota. A derived
+                               cache: safe to drop, the next refresh refills it.
 
 Unified Semantic Index (single writer: the `semantic` collector stage in index_ops.py)
   semantic_documents         — canonical cross-source document rows (vault chunks +

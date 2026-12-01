@@ -448,10 +448,18 @@ raise SystemExit(result.exit_code)
 # ---------------------------------------------------------------- the runbook's commands are the CLI's
 
 
+def _plan_doc() -> Path:
+    for folder in ("PROJECT/2-WORKING", "PROJECT/3-COMPLETED"):
+        candidate = Path(folder) / "GH-373-GITHUB-SYNC-QUOTA.md"
+        if candidate.exists():
+            return candidate
+    pytest.skip("the GH-373 plan doc is not in 2-WORKING or 3-COMPLETED")
+
+
 def test_every_command_in_the_plan_doc_runs(monkeypatch, tmp_path: Path) -> None:
     _config(monkeypatch, tmp_path)
     _quota_log_env(monkeypatch, tmp_path)
-    doc = Path("PROJECT/2-WORKING/GH-373-GITHUB-SYNC-QUOTA.md").read_text(encoding="utf-8")
+    doc = _plan_doc().read_text(encoding="utf-8")  # found wherever the post-merge move puts it
     commands = sorted(
         set(re.findall(r"rebalance (?:config (?:get|set)-github-sync-[a-z-]+|github-quota-log)[^`\n]*", doc))
     )
@@ -501,3 +509,76 @@ def test_config_commands_set_and_print_the_github_sync_settings(monkeypatch, tmp
     assert saved["github_sync_device_delay_minutes"] == 30
     assert saved["github_sync_metadata_max_age_hours"] == 6.0
     assert saved["github_sync_conditional_requests_enabled"] is False
+
+
+# ---------------------------------------------------------------- round 2: independent review findings
+
+
+def test_each_settings_command_reports_a_damaged_file_cleanly(monkeypatch, tmp_path: Path) -> None:
+    path = tmp_path / "rbos.config"
+    mangled = b'{"github_login": "someone", "pulse_fleet_en'
+    for command in (
+        ["config", "set-github-sync-device-delay", "15"],
+        ["config", "set-github-sync-metadata-max-age", "6"],
+        ["config", "set-github-sync-conditional-requests", "false"],
+    ):
+        path.write_bytes(mangled)
+        monkeypatch.setattr(config_module, "CONFIG_PATH", path)
+
+        result = runner.invoke(app, command)
+
+        assert result.exit_code != 0, (command, result.output)
+        assert "Cannot read settings" in result.output, (command, result.output)
+        assert "Traceback" not in result.output, (command, result.output)
+        assert path.read_bytes() == mangled, command
+
+
+def test_the_quota_log_prints_its_first_sample_before_the_second_is_taken(tmp_path: Path) -> None:
+    # Streaming means the first line is on stdout while the command is still waiting for its
+    # next sample. That can only be seen on a real pipe, so this runs the real console entry
+    # point in a subprocess; a sitecustomize on its path stands in for the network and the token.
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "sitecustomize.py").write_text(
+        """
+import json
+from unittest.mock import patch
+from rebalance.ingest import config
+
+class Response:
+    status = 200
+    headers = {"x-ratelimit-remaining": "4999"}
+    def __enter__(self): return self
+    def __exit__(self, *exc): return False
+    def read(self):
+        return json.dumps({"resources": {"core": {"limit": 5000, "remaining": 4321, "used": 679, "reset": 1}}}).encode()
+
+config.get_github_token = lambda: "ghp_test"
+patch("urllib.request.urlopen", lambda req, timeout=None: Response()).start()
+""",
+        encoding="utf-8",
+    )
+    env = {
+        **os.environ,
+        "REBALANCE_AUTH_LOG_DIR": str(tmp_path / "logs"),
+        "PYTHONPATH": str(site) + os.pathsep + str(Path("src").resolve()),
+    }
+    process = subprocess.Popen(
+        [sys.executable, "-u", "-m", "rebalance", "github-quota-log", "--count", "2", "--interval", "4"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
+    try:
+        first_line = process.stdout.readline()
+        still_running = process.poll() is None
+        process.wait(timeout=60)
+    finally:
+        if process.poll() is None:
+            process.kill()
+    rest = process.stdout.read()
+
+    assert "core 4321/5000" in first_line
+    assert still_running  # the second sample had not been taken yet (a 4 s interval)
+    assert "Appended 2 sample(s)" in rest

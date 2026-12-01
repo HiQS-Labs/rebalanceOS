@@ -1,12 +1,14 @@
-"""The GH-373 Phase 0 spike's classifier must be able to say pass, fail AND inconclusive.
+"""The GH-373 Phase 0 spike's classifier must be strict: pass only a clean trace, fail only on
+proof, and say "inconclusive" for everything it cannot tell apart.
 
-A spike whose rule can only answer "pass" is not an instrument. Each fixture under the
-campaign's ``scripts/fixtures/`` is a synthetic sequence of the six recorded samples; the
-classifier is run as a script on each so the tested code is exactly the code that ran.
+Each fixture under the campaign's ``scripts/fixtures/`` is a synthetic sequence of the six
+recorded samples. The classifier is run as a script on each, so the tested code is exactly the
+code that will run against the live API.
 """
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -16,52 +18,107 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 SPIKE = ROOT / "TESTS-RESULTS" / "2026-11-30+GH-373" / "scripts" / "spike.py"
 FIXTURES = SPIKE.parent / "fixtures"
+SAMPLES = (
+    "pre_control",
+    "repo_root",
+    "labels_page_1",
+    "repo_root_conditional",
+    "labels_page_1_conditional",
+    "post_control",
+)
 
 
-def _classify(fixture: str) -> subprocess.CompletedProcess[str]:
+def _classify(path: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(SPIKE), "--classify", str(FIXTURES / f"spike-{fixture}.jsonl")],
-        capture_output=True,
-        text=True,
-        timeout=60,
+        [sys.executable, str(SPIKE), "--classify", str(path)], capture_output=True, text=True, timeout=60
     )
+
+
+def _fixture(name: str) -> subprocess.CompletedProcess[str]:
+    return _classify(FIXTURES / f"spike-{name}.jsonl")
+
+
+def _write(tmp_path: Path, records: list[dict]) -> Path:
+    path = tmp_path / "records.jsonl"
+    path.write_text("".join(json.dumps(r, sort_keys=True) + "\n" for r in records), encoding="utf-8")
+    return path
+
+
+def test_a_clean_trace_passes() -> None:
+    result = _fixture("pass")
+
+    assert (result.returncode, result.stdout.splitlines()) == (0, ["PASS"])
+
+
+def test_a_repeat_that_need_not_echo_the_validator_still_passes() -> None:
+    assert _fixture("etag-missing-on-repeat").stdout.startswith("PASS")
+
+
+@pytest.mark.parametrize("fixture", ["validator-unstable", "no-etag"])
+def test_fail_only_where_the_validator_itself_is_shown_unusable(fixture: str) -> None:
+    result = _fixture(fixture)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    lines = result.stdout.splitlines()
+    assert lines[0] == "FAIL"
+    assert lines[1].strip().startswith("- ")
 
 
 @pytest.mark.parametrize(
-    ("fixture", "outcome", "exit_code"),
+    ("fixture", "words"),
     [
-        ("pass", "PASS", 0),
-        ("charged-304", "FAIL", 1),
-        ("validator-unstable", "FAIL", 1),
-        ("no-etag", "FAIL", 1),
-        ("concurrent-client", "INCONCLUSIVE", 2),
-        ("window-rolled", "INCONCLUSIVE", 2),
+        ("charged-304", "cannot tell which"),
+        ("external-before", "cannot tell which"),
+        ("concurrent-client", "cannot tell which"),
+        ("window-rolled", "rolled"),
+        ("resets-missing", "no integer reset"),
+        ("resources-missing", "not read"),
+        ("reversed", "in that order"),
+        ("wrong-validator", "does not repeat"),
+        ("request-failed", "the request failed"),
+        ("no-credential", "credential"),
+        ("truncated", "in that order"),
     ],
 )
-def test_each_outcome_is_reached_for_its_own_reason(fixture: str, outcome: str, exit_code: int) -> None:
-    result = _classify(fixture)
+def test_anything_it_cannot_explain_is_inconclusive_and_says_why(fixture: str, words: str) -> None:
+    result = _fixture(fixture)
 
-    assert result.returncode == exit_code, result.stdout + result.stderr
-    assert result.stdout.splitlines()[0] == outcome
-    if outcome != "PASS":
-        assert result.stdout.splitlines()[1].strip().startswith("- ")
-
-
-def test_a_charged_304_and_a_concurrent_client_are_told_apart() -> None:
-    # Both move the counter; only the charged 304 moves it after each conditional request.
-    assert _classify("charged-304").stdout.splitlines()[0] == "FAIL"
-    assert _classify("concurrent-client").stdout.splitlines()[0] == "INCONCLUSIVE"
+    assert result.returncode == 2, result.stdout + result.stderr
+    lines = result.stdout.splitlines()
+    assert lines[0] == "INCONCLUSIVE"
+    assert words in " ".join(lines[1:]), result.stdout
 
 
-def test_incomplete_records_are_never_a_pass(tmp_path: Path) -> None:
-    truncated = tmp_path / "truncated.jsonl"
-    truncated.write_text(
-        (FIXTURES / "spike-pass.jsonl").read_text(encoding="utf-8").splitlines()[0] + "\n", encoding="utf-8"
-    )
+def test_a_charged_304_and_another_clients_requests_produce_the_same_verdict() -> None:
+    # The numbers are identical, so the classifier must not pretend to tell them apart.
+    assert _fixture("charged-304").stdout.splitlines()[0] == "INCONCLUSIVE"
+    assert _fixture("external-before").stdout.splitlines()[0] == "INCONCLUSIVE"
 
-    result = subprocess.run(
-        [sys.executable, str(SPIKE), "--classify", str(truncated)], capture_output=True, text=True, timeout=60
-    )
 
-    assert result.returncode == 2
-    assert result.stdout.startswith("INCONCLUSIVE")
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("reset", None),
+        ("resource", "graphql"),
+        ("used", 999),
+        ("etag", '"other"'),
+        ("url", "https://api.github.com/other"),
+    ],
+)
+def test_editing_any_request_of_the_passing_trace_ends_the_pass(tmp_path: Path, field: str, value) -> None:
+    clean = [json.loads(line) for line in (FIXTURES / "spike-pass.jsonl").read_text(encoding="utf-8").splitlines()]
+
+    for index in range(1, 5):  # each of the four requests
+        edited = [
+            dict(record, **{field: value}) if position == index else record for position, record in enumerate(clean)
+        ]
+        lines = _classify(_write(tmp_path, edited)).stdout.splitlines()
+        assert lines[0] != "PASS", (SAMPLES[index], field, value)
+
+
+def test_reordering_or_dropping_records_ends_the_pass(tmp_path: Path) -> None:
+    clean = [json.loads(line) for line in (FIXTURES / "spike-pass.jsonl").read_text(encoding="utf-8").splitlines()]
+
+    assert _classify(_write(tmp_path, list(reversed(clean)))).stdout.startswith("INCONCLUSIVE")
+    assert _classify(_write(tmp_path, clean[:3])).stdout.startswith("INCONCLUSIVE")
+    assert _classify(_write(tmp_path, clean + [clean[-1]])).stdout.startswith("INCONCLUSIVE")

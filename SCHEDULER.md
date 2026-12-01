@@ -85,11 +85,13 @@ since GH-175 **no two jobs share a minute**:
   fleet Git Pulse collector's device delay. Only this job's narrow-window refresh
   waits; the daily refresh, the CLI, the MCP tool and dry runs never do. Each
   hourly run also asks GitHub whether each per-repo list changed before
-  downloading it (conditional requests, GH-373), and serves a repo's labels from
-  that cache for a day, so a quiet hour costs a fraction of a full sweep; the
+  downloading it (conditional requests, GH-373), and serves a repo's one-page labels
+  list from that cache for a day, so a quiet hour costs a fraction of a full sweep; the
   run's `github_http_job_summary` line reports how many requests were
   conditional, how many came back unchanged, and how far GitHub's shared counter
-  moved across the run (`used_delta_same_window`, every client's, not this job's).
+  moved from the run's first response to its last (`used_delta_same_window`, every
+  client's, not this job's; on a quiet token it equals attempts minus
+  not-modified minus one).
 
 - **obsidian-vault-embeddings includes the `semantic` scope intentionally** — vault ingest
   alone only updates raw tables; the semantic backfill+embed is what makes a

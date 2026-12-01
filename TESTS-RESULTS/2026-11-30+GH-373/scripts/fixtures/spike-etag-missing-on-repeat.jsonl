@@ -1,0 +1,6 @@
+{"name": "pre_control", "remaining": 4900, "reset": 1900000000, "resource": "core", "schema_version": 1, "status": 200, "url": "/rate_limit", "used": 100}
+{"etag": "\"e1\"", "if_none_match": null, "name": "repo_root", "remaining": 4899, "reset": 1900000000, "resource": "core", "schema_version": 1, "status": 200, "url": "https://api.github.com/repos/acme/widgets", "used": 101}
+{"etag": "\"e2\"", "if_none_match": null, "name": "labels_page_1", "remaining": 4898, "reset": 1900000000, "resource": "core", "schema_version": 1, "status": 200, "url": "https://api.github.com/repos/acme/widgets/labels?per_page=100&page=1", "used": 102}
+{"etag": null, "if_none_match": "\"e1\"", "name": "repo_root_conditional", "remaining": 4898, "reset": 1900000000, "resource": "core", "schema_version": 1, "status": 304, "url": "https://api.github.com/repos/acme/widgets", "used": 102}
+{"etag": "\"e2\"", "if_none_match": "\"e2\"", "name": "labels_page_1_conditional", "remaining": 4898, "reset": 1900000000, "resource": "core", "schema_version": 1, "status": 304, "url": "https://api.github.com/repos/acme/widgets/labels?per_page=100&page=1", "used": 102}
+{"name": "post_control", "remaining": 4898, "reset": 1900000000, "resource": "core", "schema_version": 1, "status": 200, "url": "/rate_limit", "used": 102}

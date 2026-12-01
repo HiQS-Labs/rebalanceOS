@@ -58,6 +58,18 @@ class _ScriptedGitHub:
         self.calls: list[tuple[str, str | None]] = []
         self.used = 100
         self.reset = RESET
+        self.headers_date = None  # the response's Date header, when a test sets one
+        self.resource = "core"  # the window a response is enforced on (x-ratelimit-resource)
+
+    def _rate_headers(self) -> dict[str, str]:
+        headers = {
+            "x-ratelimit-used": str(self.used),
+            "x-ratelimit-reset": self.reset,
+            "x-ratelimit-resource": self.resource,
+        }
+        if self.headers_date:
+            headers["date"] = self.headers_date
+        return headers
 
     def serve(self, url: str, payload: object, etag: str) -> None:
         """Serve *payload* for a URL. A URL with a query string is matched exactly, so pages
@@ -79,12 +91,12 @@ class _ScriptedGitHub:
                 url,
                 304,
                 "Not Modified",
-                hdrs={"etag": etag, "x-ratelimit-used": str(self.used), "x-ratelimit-reset": self.reset},
+                hdrs={"etag": etag, **self._rate_headers()},
                 fp=None,
             )
         self.used += 1  # GitHub counts a 200 and does not count a 304
         return _Response(
-            {"etag": etag, "x-ratelimit-used": str(self.used), "x-ratelimit-reset": self.reset},
+            {"etag": etag, **self._rate_headers()},
             self.payloads[key],
         )
 
@@ -94,13 +106,20 @@ class _MemoryStore:
         self.rows: dict[str, HttpCacheEntry] = {}
         self.puts = 0
         self.touches = 0
+        self.observed: dict[str, float | None] = {}  # when GitHub generated the held response
 
     def get(self, url: str) -> HttpCacheEntry | None:
         return self.rows.get(url)
 
-    def put(self, url: str, etag: str, body: str, fetched_at: str) -> None:
+    def put(self, url: str, etag: str, body: str, fetched_at: str, observed_at: float | None = None) -> bool:
         self.puts += 1
+        held = self.observed.get(url)
+        if observed_at is not None and held is not None and observed_at < held:
+            return False  # GitHub generated this response before the one already held
         self.rows[url] = HttpCacheEntry(etag, body, fetched_at)
+        if observed_at is not None:
+            self.observed[url] = observed_at
+        return True
 
     def touch(self, url: str, etag: str, fetched_at: str) -> None:
         self.touches += 1
@@ -693,3 +712,132 @@ def test_a_client_can_opt_out_of_request_attribution(github, capsys) -> None:
     # Not in the registry, so the exit hook cannot reach it, and it emits nothing on request.
     assert ("quota-log", "quota-log-unattributed") not in _http._JOB_ATTRIBUTION
     assert "github_http_job_summary" not in captured.err + captured.out
+
+
+# ---------------------------------------------------------------- round 2: independent review findings
+
+
+@pytest.mark.parametrize(
+    ("url", "slow"),
+    [
+        (f"{API}/repos/acme/labels/?per_page=100&page=1", False),  # repo root, trailing slash
+        (f"{API}/repos/acme/labels/labels/?per_page=100&page=1", True),  # its labels list
+        (f"{REPO}/labels/?per_page=100&page=1", True),
+    ],
+)
+def test_slow_metadata_with_a_trailing_slash(url: str, slow: bool) -> None:
+    assert _http.is_slow_metadata(url) is slow
+
+
+def test_cache_only_needs_a_known_page_size_and_a_list_body(github, clock) -> None:
+    unpaged = f"{REPO}/labels"  # GitHub's default page size applies; the client cannot know it
+    github.serve(unpaged, [{"name": f"label-{n}"} for n in range(100)], '"labels-u"')
+    github.serve(REPO, {"default_branch": "main", "open_issues_count": 0}, '"repo-1"')
+    client = _client(_MemoryStore(), slow_metadata_max_age_seconds=DAY)
+    client.get_json(unpaged)
+    client.get_json(REPO)
+    clock.advance(60)
+    before = len(github.calls)
+
+    client.get_json(unpaged)
+    assert [inm for _, inm in github.calls[before:]] == ['"labels-u"']  # not served without a request
+
+
+def test_a_young_short_labels_page_with_a_known_size_is_still_served_without_a_request(github, clock) -> None:
+    client = _client(_MemoryStore(), slow_metadata_max_age_seconds=DAY)
+    client.get_json(LABELS_PAGE_1)
+    clock.advance(60)
+    before = len(github.calls)
+
+    assert client.get_json(LABELS_PAGE_1) == [{"name": "bug", "color": "ff0000"}]
+    assert len(github.calls) == before
+
+
+def test_a_late_older_response_cannot_replace_a_newer_cache_row(github, clock) -> None:
+    # The daily refresh asks for the labels; the hourly refresh asks a moment later and its
+    # response, generated later on GitHub's side, lands first. The daily response arrives
+    # last with older content. It must not replace the newer row, which would otherwise be
+    # served from the cache for a day.
+    url = LABELS_PAGE_1
+    store = _MemoryStore()
+    hourly = _client(store, slow_metadata_max_age_seconds=DAY)
+    github.serve(url, [{"name": "new"}], '"labels-new"')
+    github.headers_date = "Wed, 02 Dec 2026 06:45:05 GMT"
+    hourly.get_json(url)
+    assert store.rows[url].etag == '"labels-new"'
+
+    github.serve(url, [{"name": "old"}], '"labels-old"')
+    github.headers_date = "Wed, 02 Dec 2026 06:44:59 GMT"  # generated six seconds earlier
+    daily = _client(store)  # revalidates rather than serving the young cache entry
+    fresh = daily.get_json(url)  # offered the stored ETag; GitHub answered 200 with older content
+
+    assert fresh == [{"name": "old"}]  # the caller is told what that response said
+    assert store.rows[url].etag == '"labels-new"'  # but the cache keeps the newer observation
+    clock.advance(60)
+    assert hourly.get_json(url) == [{"name": "new"}]  # and the cache serves the newer one
+
+
+def test_an_equal_or_unknown_server_date_lets_the_last_response_win(github, clock) -> None:
+    github.headers_date = "Wed, 02 Dec 2026 06:45:05 GMT"
+    client = _client(_MemoryStore())
+    client.get_json(REPO)
+    github.serve(REPO, {"default_branch": "development", "open_issues_count": 3}, '"repo-2"')
+    client.get_json(REPO)  # the same Date: no evidence either way
+    github.headers_date = None  # no Date header at all: no ordering evidence
+    github.serve(REPO, {"default_branch": "main", "open_issues_count": 9}, '"repo-3"')
+    client.get_json(REPO)
+
+    assert store_etag(client) == '"repo-3"'
+
+
+def store_etag(client: GitHubClient) -> str:
+    store = client._etag_cache
+    assert store is not None
+    return store.rows[REPO].etag
+
+
+def test_an_unsolicited_304_is_raised_never_replayed(github, clock) -> None:
+    # GitHub answers 304 only to a request that offered a validator. If it ever did otherwise,
+    # there is nothing to replay: the client must report it, not invent a body.
+    def _unsolicited(req, timeout=None):
+        raise urllib.error.HTTPError(req.full_url, 304, "Not Modified", hdrs={"etag": '"x"'}, fp=None)
+
+    with patch("urllib.request.urlopen", _unsolicited), pytest.raises(GitHubHTTPError) as excinfo:
+        _client(_MemoryStore()).get_json(REPO)
+    assert excinfo.value.status == 304
+
+
+def test_the_counter_delta_is_refused_across_two_quota_resources(github, clock) -> None:
+    client = _client()
+    github.resource = "core"
+    client.get_json(REPO)
+    github.resource = "graphql"  # a response enforced on another window that shares the epoch
+    client.get_json(f"{REPO}/labels")
+
+    assert client.request_summary()["rate_limit_headers"]["used_delta_same_window"] is None
+
+
+def test_the_counter_delta_is_reported_when_the_resource_is_the_same(github, clock) -> None:
+    client = _client()
+    client.get_json(REPO)
+    client.get_json(f"{REPO}/labels")
+
+    assert client.request_summary()["rate_limit_headers"]["used_delta_same_window"] == 1
+
+
+def test_the_sqlite_store_keeps_the_later_generated_response(tmp_path: Path) -> None:
+    db_path = tmp_path / "rebalance.db"
+    with db_connection(db_path) as conn:
+        run_migrations(conn)
+    store = GithubHttpCache(db_path)
+    url = LABELS_PAGE_1
+
+    assert store.put(url, '"new"', '[{"name": "new"}]', "2026-12-02T06:45:06+00:00", observed_at=1_800_000_305) is True
+    assert store.put(url, '"old"', '[{"name": "old"}]', "2026-12-02T06:45:09+00:00", observed_at=1_800_000_299) is False
+    assert store.get(url) == HttpCacheEntry('"new"', '[{"name": "new"}]', "2026-12-02T06:45:06+00:00")
+
+    assert (
+        store.put(url, '"same"', '[{"name": "same"}]', "2026-12-02T06:45:10+00:00", observed_at=1_800_000_305) is True
+    )
+    assert store.put(url, '"undated"', '[{"name": "undated"}]', "2026-12-02T06:45:11+00:00") is True
+    assert store.get(url).etag == '"undated"'
