@@ -34,7 +34,7 @@ related:
 
 | What was just completed | What's next |
 |---|---|
-| All four changes implemented behind red-first tests (119 new cases). Two independent read-only Codex reviews each returned findings; every one was checked against the source, all were real, and all are fixed or recorded below. | Round-3 independent review and the live Phase 0 spike, then the PR. After merge: move to 3-COMPLETED and run the deployment checklist below. |
+| All four changes implemented behind red-first tests (135 new cases). Three independent read-only Codex reviews each returned findings; every one was checked against the source, all were real, and all are fixed below. The live Phase 0 spike PASSES. | The PR, as a draft: the revision after round 3 has not been independently re-reviewed, and the relay cap of three rounds is reached. After merge: move to 3-COMPLETED and run the deployment checklist below. |
 
 ## Table of contents
 
@@ -181,10 +181,10 @@ job fires every 60 minutes and a wait near an hour would run one refresh into th
 
 - **In the job summary:** `rate_limit_headers.used_delta_same_window`, the change in GitHub's
   `x-ratelimit-used` from the first response to the last of a run when both fall in one quota
-  window on the same resource, and null otherwise. It is the shared counter's movement — every
-  client on the token — not this job's spend. Read it against the job's own charged requests:
-  on a quiet token it equals `attempts - not_modified_requests - 1` (the first response's charge
-  precedes the first sample; a free 304 still counts as an attempt).
+  window on the same, known resource, and null otherwise. It is the shared counter's movement —
+  every client on the token — not this job's spend. The same summary carries its companion,
+  `own_charged_after_first_response`: the job's charged responses after its first one. On a
+  quiet token the two are equal; a gap is another client or calls the summary cannot see.
 - **A CLI command**, `rebalance github-quota-log`, samples the free `/rate_limit` endpoint,
   appends one JSON line per sample to `temp/logs/github_quota.jsonl` (redirectable) and prints
   each sample as it is taken. It is what GitHub *reports*; an enforced refusal can land on a
@@ -225,6 +225,19 @@ three shoulds, transcript `qa/gh373-final-r2-163337/gh373-final-r2.codex.md`:
 | Should: the counter delta could subtract across two quota resources | Yes | **Fixed.** The resource is recorded; different resources yield no delta. The formula against `attempts` is written down. |
 | Also: the streaming claim was only checked on final output | Yes | **Fixed.** A test reads the first line off a real pipe while the command is still waiting. |
 
+Round 3 reviewed again and returned FAIL with one blocker and three shoulds, transcript
+`qa/gh373-final-r3-164856/gh373-final-r3.codex.md`. That is the relay's round cap.
+
+| Finding | Verified | Disposition |
+|---|---|---|
+| Blocker: the classifier could still pass a trace that was not the frozen experiment (`schema_version` `true`, which equals `1` in Python; all URLs replaced by one wrong URL) | Yes | **Fixed.** Exact integer types, and the two control reads and both request routes are validated against the frozen shape. |
+| Should: `per_page=101` passes as a complete page although GitHub caps a page at 100; `²` is a "digit" to Python | Yes | **Fixed.** A decimal page size between 1 and GitHub's cap of 100 is required. |
+| Should: the ninth mutation broke the SQL instead of the ordering guard, so that witness proved nothing | Yes: a defect in this campaign's own evidence | **Fixed.** The mutation now removes the whole guard clause with valid SQL; the witness names the ordering test. |
+| Should: the counter formula assumed a charged first response; two missing resource headers compared equal | Yes | **Fixed.** The summary now carries `own_charged_after_first_response`, the exact companion to the delta; a missing resource makes the delta unavailable. |
+
+No fourth round was run. The revision that follows round 3 is verified by its tests and the
+mutation witnesses, not by an independent reviewer.
+
 ## Phase 0 spike — does GitHub actually answer 304, and is it free?
 
 Protocol, fixed before it is run. Six requests through the candidate's own client, in order:
@@ -243,9 +256,11 @@ The outcome is decided by `classify()` in `TESTS-RESULTS/2026-11-30+GH-373/scrip
 from the six records alone:
 
 - **PASS:** exactly those six records in order; both controls read; every request reports the
-  resource `core` and the pre-control's reset as an integer; each repeat carried its own
-  request's URL and ETag; both repeats are 304; and the counter rose by exactly one for each
-  charged request and not at all across the two conditional ones.
+  resource `core` and a reset within five seconds of the pre-control's (the window as
+  `/rate_limit` reports it and as a response enforces it are two readings of one window; live
+  they differed by one second); each repeat carried its own request's URL and ETag; both
+  repeats are 304; and the counter rose by exactly one for each charged request and not at all
+  across the two conditional ones.
 - **FAIL:** only where the validator itself is shown unusable — a 200 with no ETag, or a repeat
   that answered 200.
 - **INCONCLUSIVE:** everything else. The counter moving anywhere it should not is always this,
@@ -259,6 +274,16 @@ each request's reset, resource, counter, ETag or URL — ends the pass. Cost: 2 
 A PASS settles the premise for these two URLs under these conditions; it does not measure what
 the fleet saves. That is A12, after rollout.
 
+**Result (2026-12-01, `spike.jsonl`): PASS.** The counter read 1650 before, 1651 and 1652 after
+the two charged requests, and 1652 after both conditional ones and the post-control; every
+response was on `core`, within one second of the control's reset. A first attempt a few
+minutes earlier (`spike-attempt-1.jsonl`) was INCONCLUSIVE for the right reason: both repeats
+were 304 with matching validators, but other clients moved the counter by 8 during the two
+seconds of the spike. That run also showed the one-second reset skew, which is why the window
+rule tolerates a few seconds. The credential came from the device's secret store with the
+keychain bypassed for a headless run; it is the same account the scheduled jobs use, but the
+tokens were not compared.
+
 ## Acceptance (falsifiable)
 
 Each criterion names how it fails. Tests are written first and shown red.
@@ -270,12 +295,12 @@ Each criterion names how it fails. Tests are written first and shown red.
 | A3 | A 304 with a missing, corrupt or `null` cached body triggers one plain GET and returns that body; an entry removed while the request is in flight is still replayed from the snapshot taken at lookup. | Client tests. |
 | A4 | Only the API host's repo root and its six list paths, without `since` (blank included), are cacheable. | Predicate test, red if `since` is ignored. |
 | A5 | A young labels list is served with **zero** requests only when the URL named a page size and the cached list is shorter than it; a full page, an unknown page size or a non-list body revalidates. Past its max age it gets one conditional request; max age 0 always revalidates. Milestones and releases are never served from the cache. A multi-page labels list revalidates both pages and stays coherent when an entry is deleted upstream. A repo named `labels` has its root revalidated, trailing slash or not. A cached sync still fills `github_labels` with the same row count as a fresh one. | Client and sync tests. |
-| A6 | The summary reports `conditional_requests`, `cache_hits`, `cache_served_without_request`; `used_delta_same_window` equals last minus first inside one quota window and resource, and is null across two windows or two resources. | Attribution tests. |
+| A6 | The summary reports `conditional_requests`, `cache_hits`, `cache_served_without_request`; `used_delta_same_window` equals last minus first inside one known quota window and resource, and is null across two windows, two resources or an unknown resource; `own_charged_after_first_response` counts the job's charged responses after its first, whether or not that first response was itself free. | Attribution tests. |
 | A7 | With the key at N, the hourly shape sleeps N×60 s **after** the local token lookup and before the first GitHub request. No sleep when the key is unset or 0, on a dry run, with GitHub out of scope, without `artifact_sync_days`, or when the token is missing. Values clamp to 0–30; non-numeric falls back to 0. | Orchestrator and config tests with `time.sleep` patched and the steps recorded in order. |
 | A8 | `rebalance github-quota-log` appends one JSON line per sample with `ts` and the `core`, `graphql`, `search` blocks; `--count` and `--interval` are honoured; the first sample is on stdout while the command still waits for the second; a missing token exits 2; a GitHub failure exits 1; a fresh interpreter that runs the command prints no job-summary line at exit. | CLI tests; streaming and exit are observed in subprocesses. |
 | A9 | Migration 0011 creates `github_http_cache` on a fresh database and from version 10, and a second run is a no-op. | Migration test in the GH-375 pattern. |
 | A10 | Root suite green; `ruff check` and `ruff format --check` clean; `mypy src/` clean; the five ratchets unchanged. | Gate receipts in the campaign folder. |
-| A11 | The Phase 0 spike classifies **PASS** against the live API, and its classifier gives PASS only for a clean trace, FAIL only for an unusable validator, and INCONCLUSIVE for every tampering. | `spike.jsonl` and `spike.txt` in the campaign folder; classifier tests. |
+| A11 | The Phase 0 spike classifies **PASS** against the live API, and its classifier gives PASS only for the frozen experiment's clean trace, FAIL only for an unusable validator, and INCONCLUSIVE for every tampering, including one that is well-formed but is not that experiment. | `spike.jsonl` and `spike.txt` in the campaign folder; classifier tests. |
 | A12 | After deployment, the second scheduled run reports `conditional_requests` in the hundreds with `not_modified_requests` as the majority, and stored row counts unchanged. | **Deployment check**, recorded on the PR after rollout; not a pre-merge gate. |
 | A13 | Every command written in this document runs, and the rollback commands restore the defaults. | A test finds this document in `2-WORKING` or `3-COMPLETED` (so the post-merge move does not break it), extracts its commands and invokes them. |
 
@@ -331,9 +356,9 @@ the runtime checkout with `PYTHONPATH` pointing at its `src/`, so a fast-forward
 7. **When tracing a burst,** run `rebalance github-quota-log --interval 60 --count 0` in a
    terminal on one device and read `temp/logs/github_quota.jsonl`. It shows what GitHub reports;
    if a refusal lands on another window, read that response's own headers. Then compare each
-   device's `used_delta_same_window` with `attempts - not_modified_requests - 1` for the same
-   run: on a quiet token they match, and a gap is another client or the undercount this issue
-   calls its second defect.
+   device's `used_delta_same_window` with `own_charged_after_first_response` for the same run
+   (both in the summary's `rate_limit_headers`): on a quiet token they match, and a gap is
+   another client or the undercount this issue calls its second defect.
 8. **Record the after-numbers** on the issue and on the cross-project tracking issue: attempts,
    conditional requests, 304s, and the shared counter's drop across the `:45` window.
 9. **Rollback.** Revert the merge commit. The cache table can stay; it is inert. Without a

@@ -4,6 +4,7 @@ Logs to $OUT:  QUOTA lines every ~10 s; GH lines whenever a `gh` process is aliv
 its ancestor chain; NET lines for established TCP connections to api.github.com every ~15 s.
 Touches nothing but its own log file. Usage: quota_sampler.py <out-file> <seconds>
 """
+
 import datetime
 import re
 import socket
@@ -30,9 +31,17 @@ def procs():
 
 
 def quota():
-    r = subprocess.run(["gh", "api", "rate_limit", "--jq",
-                        '.resources | "\\(.core.remaining) \\(.graphql.remaining) \\(.search.remaining)"'],
-                       capture_output=True, text=True)
+    r = subprocess.run(
+        [
+            "gh",
+            "api",
+            "rate_limit",
+            "--jq",
+            '.resources | "\\(.core.remaining) \\(.graphql.remaining) \\(.search.remaining)"',
+        ],
+        capture_output=True,
+        text=True,
+    )
     return r.stdout.strip() or f"ERR {r.stderr.strip()[:80]}"
 
 
@@ -54,21 +63,31 @@ while time.time() - t_start < duration:
     if t - t_net >= 15:
         t_net = t
         try:
-            ls = subprocess.run(["lsof", "-nP", "-iTCP", "-sTCP:ESTABLISHED", "-Fn"], capture_output=True, text=True, timeout=20).stdout
+            ls = subprocess.run(
+                ["lsof", "-nP", "-iTCP", "-sTCP:ESTABLISHED", "-Fn"], capture_output=True, text=True, timeout=20
+            ).stdout
             procs_now, hits, cur = procs(), [], None
             for line in ls.splitlines():
                 if line.startswith("p"):
                     cur = int(line[1:])
                 elif line.startswith("n") and "->" in line:
                     peer = line[1:].split("->")[-1].rsplit(":", 1)[0].strip("[]")
-                    if peer in ips or peer.startswith("140.82.") or peer.startswith("20.205.243.") \
-                            or peer.startswith("20.27.177.") or peer.startswith("4.208.26.") or peer.startswith("20.200.245."):
+                    if (
+                        peer in ips
+                        or peer.startswith("140.82.")
+                        or peer.startswith("20.205.243.")
+                        or peer.startswith("20.27.177.")
+                        or peer.startswith("4.208.26.")
+                        or peer.startswith("20.200.245.")
+                    ):
                         cmd = procs_now.get(cur, (0, "", "?"))[2][:110]
                         hits.append(f"{cur}:{cmd}")
             if ips:
                 log.write(f"{now()} NET api.github.com est={len(set(hits))} {sorted(set(hits))[:12]}\n")
             else:
-                log.write(f"{now()} NET api.github.com (resolve failed) github-range est={len(set(hits))} {sorted(set(hits))[:12]}\n")
+                log.write(
+                    f"{now()} NET api.github.com (resolve failed) github-range est={len(set(hits))} {sorted(set(hits))[:12]}\n"
+                )
         except Exception as exc:
             log.write(f"{now()} NET ERR {type(exc).__name__}\n")
     table = procs()

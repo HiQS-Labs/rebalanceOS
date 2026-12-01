@@ -1,0 +1,76 @@
+---
+Goal: Independent review, round 2, of GH-373 — were round 1's findings fixed, and did the fixes introduce anything new?
+Date: 2026-11-30
+Reviewer: codex (read-only, advisory)
+Operational Envelope: Local single-operator CLI harness (macOS launchd jobs on a few devices) with one shared GitHub token. Tests and machinery must be commensurate with scope; the repository's own stated rules (AGENTS.md, ROUTER.md, SCHEDULER.md, SOP.md) govern.
+---
+
+# Context
+
+This is the second review of branch `feat/rebalanceOS-gh373-github-sync-quota-2026-11-30` against
+`origin/development` (`3d69746`). Round 1 is committed verbatim at
+`TESTS-RESULTS/2026-11-30+GH-373/qa/gh373-final-161509/gh373-final.codex.md` (verdict FAIL: five
+blockers, three shoulds, one nit). Its dispositions are tabulated in the plan doc, section
+"Independent review". Read that table first, then round 1 itself, then the revised code.
+
+    git log --oneline 3d69746..HEAD
+    git diff --stat 3d69746..HEAD
+    git diff eaaa2da..HEAD -- src tests PROJECT SCHEDULER.md AGENTS.md CHANGELOG.md   # everything since round 1
+
+Read in full:
+
+- `PROJECT/2-WORKING/GH-373-GITHUB-SYNC-QUOTA.md` — the plan, revised. Section "Phase 0 spike" holds
+  the corrected protocol. **It has still not been run**; it will be run after this review.
+- `src/rebalance/ingest/_http.py` — `is_conditional_cacheable`, `is_slow_metadata`,
+  `is_cache_only_eligible`, `_get_json_cached`, `HttpCacheStore.touch`.
+- `src/rebalance/ingest/db/github_http_cache.py` (no deletion of any kind now),
+  `src/rebalance/ingest/config.py` (the three settings at the end; strict reads),
+  `src/rebalance/ingest/index_ops.py` (`github_device_delay_seconds`; the wait inside the
+  `if "github" in requested_scopes:` block of `refresh_index`; the cache wiring in `_refresh_github`),
+  `src/rebalance/ingest/github_quota.py`, `src/rebalance/cli/github.py` (`github-quota-log`),
+  `src/rebalance/cli/config_cmds.py` (six settings commands).
+- Tests: `tests/test_github_http_cache.py`, `tests/test_github_sync_quota.py`,
+  `tests/test_gh373_spike_classifier.py`.
+- `TESTS-RESULTS/2026-11-30+GH-373/scripts/spike.py` (the classifier), `scripts/mutate.py`,
+  `mutation-witnesses.txt` (eight mutations, each reported killed), `job-runs.jsonl` (the
+  baseline from the job's own summaries).
+
+Non-goals are unchanged: the issues list's `since=` query; #62's activity tiering and low-quota
+pause; any new LaunchAgent, script under `scripts/` or `utils/`, or dependency; credentials.
+
+# Questions
+
+Cite `file:line`. A request for a behaviour change needs `Observed input:`, `Affected scope:` and
+`Falsifier:`; otherwise it will be declined as an unproven generalisation. Narrow non-mutating
+probes only; suites are not runnable here, so mark such claims `[Unverified — needs clone run]`.
+
+1. **Round 1's five blockers.** For each: is it fixed, partially fixed, or not fixed? Name the
+   line that fixes it and the test that would fail if that line were removed. Specifically:
+   (a) a repo named `labels` — is its repo root now excluded from max-age serving in every
+   form of the URL, including `?per_page=100&page=1` and a trailing slash?
+   (b) page coherence — can any sequence of young and old pages of one list now be stitched at
+   different ages? Consider a full first page whose `per_page` is absent from the URL, a first
+   page cached when the list was short and served when the list is long, and a page-2 URL
+   requested directly.
+   (c) the setters — do all three refuse to write when the settings file is malformed, and is
+   the error surfaced by the CLI as a failure rather than a traceback?
+   (d) the Phase 0 protocol — is the corrected pass condition now right (pre/post controls from
+   `/rate_limit`, `x-ratelimit-resource` and reset matched to the control, an explicit
+   INCONCLUSIVE outcome), and does `classify()` implement it as written? Can the classifier
+   report PASS for a sequence it should not?
+   (e) the runbook commands — do they match the CLI now?
+2. **New defects introduced by the fixes.** The delay moved after the token lookup and into the
+   `else:` of the missing-token branch; `touch` gained an ETag guard and a return value; the
+   quota log streams through `on_sample` and returns a count; pruning was removed. Did any of
+   these break something that worked?
+3. **The declined item.** Round 1's "a delayed older 200 can overwrite a newer cache entry" was
+   declined and recorded under Risks: last write wins until the next refresh revalidates it. Is
+   that reasoning sound for the 06:30/06:45 overlap, or does it need the guard?
+4. **Remaining falsifiability gaps** in A1–A13, if any, given `mutation-witnesses.txt`.
+5. **Anything else** that should stop a merge.
+
+# Output
+
+Findings in `[Blocker]` / `[Should]` / `[Nit]` / `[Pass]`, each with `file:line`; then one short
+paragraph per question; then exactly one final line: `VERDICT: PASS`, `VERDICT: FAIL` or
+`VERDICT: PARKED`. PASS means no `[Blocker]` stands.

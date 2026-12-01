@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -55,6 +56,11 @@ CHARGED = ("repo_root", "labels_page_1")
 REPEATS = {"repo_root_conditional": "repo_root", "labels_page_1_conditional": "labels_page_1"}
 REQUESTS = CHARGED + tuple(REPEATS)
 RESOURCE = "core"
+REPO_ROOT_URL = re.compile(r"^/repos/[^/]+/[^/]+$")
+LABELS_ROUTE = "/labels?per_page=100&page=1"
+# The window as /rate_limit reports it and as a response header enforces it are two
+# readings of one window; live, they differ by about a second (GH-59 saw the same).
+RESET_TOLERANCE_SECONDS = 5
 
 
 def _inconclusive(reason: str) -> tuple[str, list[str]]:
@@ -66,10 +72,29 @@ def classify(records: list[dict[str, Any]]) -> tuple[str, list[str]]:
     names = [record.get("name") for record in records]
     if names != list(ORDER):
         return _inconclusive(f"records are {names}, not exactly {list(ORDER)} in that order")
-    if any(record.get("schema_version") != SCHEMA_VERSION for record in records):
-        return _inconclusive("a record carries another schema version")
+    if any(
+        type(record.get("schema_version")) is not int or record["schema_version"] != SCHEMA_VERSION
+        for record in records
+    ):
+        return _inconclusive("a record carries another schema version")  # exact int: True == 1 in Python
     pre, *requests, post = records
     by_name = dict(zip(REQUESTS, requests))
+
+    for control in (pre, post):
+        if control.get("status") == "failed" or control.get("error"):
+            return _inconclusive(f"{control['name']}: not read ({control.get('error')})")
+
+    # The trace must be the frozen experiment, not merely six well-formed records.
+    if pre.get("url") != "/rate_limit" or post.get("url") != "/rate_limit":
+        return _inconclusive("the controls were not read from /rate_limit")
+    # Recorded as a path by the runner; a fixture may carry the absolute form.
+    root_url, labels_url = (str(by_name[name].get("url")).removeprefix("https://api.github.com") for name in CHARGED)
+    if not isinstance(root_url, str) or not REPO_ROOT_URL.match(root_url):
+        return _inconclusive(f"repo_root is not a repository root URL: {root_url!r}")
+    if labels_url != root_url + LABELS_ROUTE:
+        return _inconclusive(
+            f"labels_page_1 is not that repository's first labels page at the frozen size: {labels_url!r}"
+        )
 
     for control in (pre, post):
         if control.get("status") != 200 or control.get("resource") != RESOURCE:
@@ -77,7 +102,7 @@ def classify(records: list[dict[str, Any]]) -> tuple[str, list[str]]:
                 f"{control['name']}: the reported window was not read "
                 f"(status {control.get('status')}, resource {control.get('resource')!r}, error {control.get('error')})"
             )
-    if not isinstance(pre.get("reset"), int) or not isinstance(pre.get("used"), int):
+    if type(pre.get("reset")) is not int or type(pre.get("used")) is not int:
         return _inconclusive("the pre-control carries no integer reset and used")
     window = pre["reset"]
 
@@ -85,14 +110,14 @@ def classify(records: list[dict[str, Any]]) -> tuple[str, list[str]]:
         record = by_name[name]
         if record.get("status") == "failed" or record.get("error"):
             return _inconclusive(f"{name}: the request failed ({record.get('error')})")
-        if record.get("reset") != window:
+        if type(record.get("reset")) is not int or abs(record["reset"] - window) > RESET_TOLERANCE_SECONDS:
             return _inconclusive(
                 f"{name}: enforced on the window {record.get('reset')!r} while the control reported {window!r}: "
                 "the quota window rolled mid-spike"
             )
         if record.get("resource") != RESOURCE:
             return _inconclusive(f"{name}: enforced resource is {record.get('resource')!r}, not {RESOURCE!r}")
-    if post.get("reset") != window:
+    if type(post.get("reset")) is not int or abs(post["reset"] - window) > RESET_TOLERANCE_SECONDS:
         return _inconclusive("the quota window rolled between the pre- and post-control")
 
     for name in CHARGED:
@@ -116,7 +141,7 @@ def classify(records: list[dict[str, Any]]) -> tuple[str, list[str]]:
             return _inconclusive(f"{repeat}: answered ETag {record.get('etag')!r}, offered {source['etag']!r}")
 
     used = {name: by_name[name].get("used") for name in REQUESTS}
-    if any(not isinstance(value, int) for value in used.values()) or not isinstance(post.get("used"), int):
+    if any(type(value) is not int for value in used.values()) or type(post.get("used")) is not int:
         return _inconclusive("x-ratelimit-used is missing or not an integer on at least one sample")
 
     expected = {

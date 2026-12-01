@@ -1,0 +1,39 @@
+{"at": "2026-11-30T20:40:32Z", "core_remaining": 4971, "graphql_remaining": 4785, "note": "intake; core reset 21:32:22Z", "schema_version": 1, "source": "gh api rate_limit (free), hand-recorded"}
+{"at": "2026-11-30T20:43:48Z", "core_remaining": 4916, "graphql_remaining": 4757, "note": "", "schema_version": 1, "source": "gh api rate_limit (free), hand-recorded"}
+{"at": "~2026-11-30T20:50:30Z", "core_remaining": 3369, "graphql_remaining": 4750, "note": "after the github-sync HTTP phase (approximate sample time)", "schema_version": 1, "source": "gh api rate_limit (free), hand-recorded"}
+{"at": "2026-11-30T20:51:15Z", "core_remaining": 3320, "graphql_remaining": 4750, "note": "", "schema_version": 1, "source": "gh api rate_limit (free), hand-recorded"}
+{"at": "~2026-11-30T20:57Z", "core_remaining": 3217, "graphql_remaining": 4737, "note": "approximate sample time", "schema_version": 1, "source": "gh api rate_limit (free), hand-recorded"}
+{"at": "2026-11-30T21:06:10Z", "core_remaining": 3091, "graphql_remaining": 4993, "note": "GraphQL had reset at 20:59", "schema_version": 1, "source": "gh api rate_limit (free), hand-recorded"}
+{"at": "2026-11-30T21:12:32Z", "core_remaining": 3015, "graphql_remaining": 4981, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:12:32Z", "core_remaining": 3015, "graphql_remaining": 4981, "note": "sampler start (10 s cadence from here)", "schema_version": 1, "source": "gh api rate_limit (free), hand-recorded"}
+{"at": "2026-11-30T21:12:42Z", "core_remaining": 3014, "graphql_remaining": 4979, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:12:52Z", "core_remaining": 3014, "graphql_remaining": 4979, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:13:02Z", "core_remaining": 3014, "graphql_remaining": 4979, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:13:12Z", "core_remaining": 3013, "graphql_remaining": 4979, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:13:22Z", "core_remaining": 3013, "graphql_remaining": 4978, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:13:32Z", "core_remaining": 3012, "graphql_remaining": 4977, "schema_version": 1, "search_remaining": 27, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:13:42Z", "core_remaining": 3012, "graphql_remaining": 4972, "schema_version": 1, "search_remaining": 27, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:13:53Z", "core_remaining": 3012, "graphql_remaining": 4969, "schema_version": 1, "search_remaining": 27, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:14:03Z", "core_remaining": 3012, "graphql_remaining": 4964, "schema_version": 1, "search_remaining": 27, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:14:13Z", "core_remaining": 3012, "graphql_remaining": 4959, "schema_version": 1, "search_remaining": 27, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:14:23Z", "core_remaining": 3012, "graphql_remaining": 4955, "schema_version": 1, "search_remaining": 27, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:14:33Z", "core_remaining": 3010, "graphql_remaining": 4952, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:14:43Z", "core_remaining": 3009, "graphql_remaining": 4945, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:14:53Z", "core_remaining": 3007, "graphql_remaining": 4942, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:15:03Z", "core_remaining": 3006, "graphql_remaining": 4939, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:15:13Z", "core_remaining": 3004, "graphql_remaining": 4939, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:15:23Z", "core_remaining": 3004, "graphql_remaining": 4938, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:15:33Z", "core_remaining": 3002, "graphql_remaining": 4937, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:15:43Z", "core_remaining": 3002, "graphql_remaining": 4936, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:15:53Z", "core_remaining": 3002, "graphql_remaining": 4936, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:16:03Z", "core_remaining": 3002, "graphql_remaining": 4936, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:16:13Z", "core_remaining": 3002, "graphql_remaining": 4936, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:16:23Z", "core_remaining": 3002, "graphql_remaining": 4936, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:16:33Z", "core_remaining": 3000, "graphql_remaining": 4936, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:16:43Z", "core_remaining": 3000, "graphql_remaining": 4936, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:16:53Z", "core_remaining": 3000, "graphql_remaining": 4936, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:17:03Z", "core_remaining": 3000, "graphql_remaining": 4935, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:17:13Z", "core_remaining": 3000, "graphql_remaining": 4935, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:17:23Z", "core_remaining": 3000, "graphql_remaining": 4935, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:17:32Z", "core_remaining": 2998, "graphql_remaining": 4935, "schema_version": 1, "search_remaining": 30, "source": "gh api rate_limit (free), 10 s sampler"}
+{"at": "2026-11-30T21:17:32Z", "core_remaining": 2998, "graphql_remaining": 4935, "note": "sampler end", "schema_version": 1, "source": "gh api rate_limit (free), hand-recorded"}

@@ -54,6 +54,11 @@ def test_a_repeat_that_need_not_echo_the_validator_still_passes() -> None:
     assert _fixture("etag-missing-on-repeat").stdout.startswith("PASS")
 
 
+def test_a_one_second_skew_between_the_reported_and_the_enforced_reset_is_one_window() -> None:
+    # Seen live: /rate_limit reported the reset one second after the response headers did.
+    assert _fixture("reset-skew-one-second").stdout.startswith("PASS")
+
+
 @pytest.mark.parametrize("fixture", ["validator-unstable", "no-etag"])
 def test_fail_only_where_the_validator_itself_is_shown_unusable(fixture: str) -> None:
     result = _fixture(fixture)
@@ -122,3 +127,46 @@ def test_reordering_or_dropping_records_ends_the_pass(tmp_path: Path) -> None:
     assert _classify(_write(tmp_path, list(reversed(clean)))).stdout.startswith("INCONCLUSIVE")
     assert _classify(_write(tmp_path, clean[:3])).stdout.startswith("INCONCLUSIVE")
     assert _classify(_write(tmp_path, clean + [clean[-1]])).stdout.startswith("INCONCLUSIVE")
+
+
+def _clean() -> list[dict]:
+    return [json.loads(line) for line in (FIXTURES / "spike-pass.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+@pytest.mark.parametrize(
+    ("label", "edit"),
+    [
+        ("schema_version true (True == 1 in Python)", lambda r: {**r, "schema_version": True}),
+        (
+            "a reset as the numerically equal float",
+            lambda r: {**r, "reset": float(r["reset"])} if isinstance(r.get("reset"), int) else r,
+        ),
+        ("every URL removed", lambda r: {k: v for k, v in r.items() if k != "url"}),
+        (
+            "every URL the same wrong one",
+            lambda r: {**r, "url": "https://api.github.com/repos/someone/else/issues?state=all"},
+        ),
+        (
+            "the second request is not the labels list",
+            lambda r: (
+                {**r, "url": r["url"].replace("/labels?per_page=100&page=1", "/milestones?per_page=100&page=1")}
+                if r["name"] == "labels_page_1"
+                else r
+            ),
+        ),
+        (
+            "the labels page is not the first page",
+            lambda r: (
+                {**r, "url": r["url"].replace("page=1", "page=2")}
+                if r["name"] in ("labels_page_1", "labels_page_1_conditional")
+                else r
+            ),
+        ),
+    ],
+)
+def test_a_trace_that_is_not_the_frozen_experiment_is_inconclusive(tmp_path: Path, label: str, edit) -> None:
+    edited = [edit(record) for record in _clean()]
+
+    lines = _classify(_write(tmp_path, edited)).stdout.splitlines()
+
+    assert lines[0] == "INCONCLUSIVE", (label, lines)

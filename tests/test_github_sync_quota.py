@@ -453,7 +453,7 @@ def _plan_doc() -> Path:
         candidate = Path(folder) / "GH-373-GITHUB-SYNC-QUOTA.md"
         if candidate.exists():
             return candidate
-    pytest.skip("the GH-373 plan doc is not in 2-WORKING or 3-COMPLETED")
+    pytest.fail("the GH-373 plan doc is in neither 2-WORKING nor 3-COMPLETED")
 
 
 def test_every_command_in_the_plan_doc_runs(monkeypatch, tmp_path: Path) -> None:

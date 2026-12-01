@@ -1,0 +1,7 @@
+START 2026-12-01T00:49:04Z HEAD=20990058ee1c68029e78fb73afff492334a63bd9
+$ REBALANCE_NO_KEYRING=1 PYTHONPATH=src .venv/bin/python TESTS-RESULTS/2026-11-30+GH-373/scripts/spike.py --repo HiQS-Labs/rebalanceOS --out TESTS-RESULTS/2026-11-30+GH-373/spike.jsonl
+{"repo": "HiQS-Labs/rebalanceOS", "run_id": "spike", "token_source": "secret-store"}
+INCONCLUSIVE
+  - repo_root: enforced on the window 1796088793 while the control reported 1796088794: the quota window rolled mid-spike
+rc=2 (0 PASS, 1 FAIL, 2 INCONCLUSIVE)
+END 2026-12-01T00:49:06Z

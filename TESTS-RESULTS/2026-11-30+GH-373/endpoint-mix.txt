@@ -1,0 +1,18 @@
+# endpoint mix of the last run
+#    97   13.9%  /branches
+#    91   13.1%  /issues
+#    89   12.8%  /pulls
+#    88   12.6%  (repo root)
+#    87   12.5%  /labels
+#    87   12.5%  /milestones
+#    87   12.5%  /releases
+#    29    4.2%  /issues/{id}/comments
+#     6    0.9%  /commits/<sha>/check-runs
+#     6    0.9%  /pulls/{id}
+#     6    0.9%  /pulls/{id}/comments
+#     6    0.9%  /pulls/{id}/commits
+#     6    0.9%  /pulls/{id}/reviews
+#     5    0.7%  /compare/<sha>...<sha>
+#     3    0.4%  /users/noelsaw1/events
+#     2    0.3%  /user
+#     1    0.1%  /user/repos

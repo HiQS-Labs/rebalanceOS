@@ -79,8 +79,8 @@ MUTATIONS = [
     (
         "M9 the cache store replaces a newer observation with a response GitHub generated earlier",
         "src/rebalance/ingest/db/github_http_cache.py",
-        "                WHERE excluded.observed_at IS NULL",
-        "                WHERE 1 = 1  # MUTANT: ordering guard removed\n                -- ",
+        "                WHERE excluded.observed_at IS NULL\n                   OR {HTTP_CACHE_TABLE}.observed_at IS NULL\n                   OR excluded.observed_at >= {HTTP_CACHE_TABLE}.observed_at\n",
+        "                WHERE 1 = 1 -- MUTANT: ordering guard removed\n",
         ["tests/test_github_http_cache.py"],
     ),
     (

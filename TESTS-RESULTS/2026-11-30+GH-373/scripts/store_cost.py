@@ -29,7 +29,9 @@ def main(argv: list[str]) -> int:
         with db_connection(db_path) as conn:
             run_migrations(conn)
         store = GithubHttpCache(db_path)
-        body = json.dumps([{"name": f"label-{i}", "color": "ff0000", "description": "", "default": False} for i in range(40)])
+        body = json.dumps(
+            [{"name": f"label-{i}", "color": "ff0000", "description": "", "default": False} for i in range(40)]
+        )
         url = "https://api.github.com/repos/example/widgets/labels?per_page=100&page=1"
 
         started = time.perf_counter()
@@ -43,14 +45,18 @@ def main(argv: list[str]) -> int:
             store.get(url)
         get_seconds = time.perf_counter() - started
 
-    print(json.dumps({
-        "schema_version": 1,
-        "operations_each": n,
-        "put_us_per_call": round(put_seconds / n * 1e6, 1),
-        "get_us_per_call": round(get_seconds / n * 1e6, 1),
-        "body_bytes": len(body),
-        "note": "one connection open+close per call, sqlite-vec loaded each time, on a local SSD; a GitHub list request takes ~0.3 s",
-    }))
+    print(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "operations_each": n,
+                "put_us_per_call": round(put_seconds / n * 1e6, 1),
+                "get_us_per_call": round(get_seconds / n * 1e6, 1),
+                "body_bytes": len(body),
+                "note": "one connection open+close per call, sqlite-vec loaded each time, on a local SSD; a GitHub list request takes ~0.3 s",
+            }
+        )
+    )
     return 0
 
 

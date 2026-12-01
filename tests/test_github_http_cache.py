@@ -62,11 +62,9 @@ class _ScriptedGitHub:
         self.resource = "core"  # the window a response is enforced on (x-ratelimit-resource)
 
     def _rate_headers(self) -> dict[str, str]:
-        headers = {
-            "x-ratelimit-used": str(self.used),
-            "x-ratelimit-reset": self.reset,
-            "x-ratelimit-resource": self.resource,
-        }
+        headers = {"x-ratelimit-used": str(self.used), "x-ratelimit-reset": self.reset}
+        if self.resource:
+            headers["x-ratelimit-resource"] = self.resource
         if self.headers_date:
             headers["date"] = self.headers_date
         return headers
@@ -841,3 +839,51 @@ def test_the_sqlite_store_keeps_the_later_generated_response(tmp_path: Path) -> 
     )
     assert store.put(url, '"undated"', '[{"name": "undated"}]', "2026-12-02T06:45:11+00:00") is True
     assert store.get(url).etag == '"undated"'
+
+
+@pytest.mark.parametrize("per_page", ["101", "²", "1000000", "0", "-5"])
+def test_cache_only_needs_a_page_size_github_will_honour_and_that_is_not_above_its_cap(github, clock, per_page) -> None:
+    # GitHub returns at most 100 items a page. A request for more, or one it cannot parse,
+    # tells the client nothing about whether the list is complete.
+    url = f"{REPO}/labels?per_page={per_page}&page=1"
+    github.serve(url, [{"name": f"label-{n}"} for n in range(100)], '"labels-p"')
+    client = _client(_MemoryStore(), slow_metadata_max_age_seconds=DAY)
+    client.get_json(url)
+    clock.advance(60)
+    before = len(github.calls)
+
+    client.get_json(url)
+
+    assert len(github.calls) == before + 1  # revalidated, not served from the cache
+
+
+def test_the_summary_names_the_jobs_own_charged_requests_after_its_first_response(github, clock) -> None:
+    client = _client(_MemoryStore())
+    client.get_json(REPO)  # charged 200: the first sample
+    client.get_json(REPO)  # free 304
+    client.get_json(f"{REPO}/labels")  # charged 200
+
+    headers = client.request_summary()["rate_limit_headers"]
+    assert headers["own_charged_after_first_response"] == 1
+    assert headers["used_delta_same_window"] == 1  # equal on a quiet token
+
+
+def test_the_own_count_is_right_when_the_first_response_is_itself_a_free_304(github, clock) -> None:
+    store = _MemoryStore()
+    warm = _client(store)
+    warm.get_json(REPO)
+    client = _client(store)
+    client.get_json(REPO)  # free 304: the first sample of this run
+    client.get_json(f"{REPO}/labels")  # charged
+
+    headers = client.request_summary()["rate_limit_headers"]
+    assert (headers["own_charged_after_first_response"], headers["used_delta_same_window"]) == (1, 1)
+
+
+def test_the_counter_delta_is_unavailable_when_a_resource_header_is_missing(github, clock) -> None:
+    github.resource = None
+    client = _client()
+    client.get_json(REPO)
+    client.get_json(f"{REPO}/labels")
+
+    assert client.request_summary()["rate_limit_headers"]["used_delta_same_window"] is None

@@ -98,6 +98,8 @@ _SLOW_METADATA_PATH = re.compile(r"^/repos/[^/]+/[^/]+/labels$")
 # A body larger than this is fetched every time. List pages are tens of KB; the cap only
 # exists so one pathological response cannot bloat the cache.
 MAX_CACHEABLE_BODY_BYTES = 2 * 1024 * 1024
+# The most items GitHub returns on one page, whatever a request asks for.
+GITHUB_MAX_PAGE_SIZE = 100
 
 _UNUSABLE = object()  # a cached body that cannot be replayed
 
@@ -138,7 +140,8 @@ def is_cache_only_eligible(url: str, cached_body: Any) -> bool:
     if query.get("page", "1") != "1":
         return False
     per_page = query.get("per_page", "")
-    return per_page.isdigit() and int(per_page) > 0 and len(cached_body) < int(per_page)
+    # isdecimal, not isdigit: "²" is a digit to Python and not a number to int().
+    return per_page.isdecimal() and 0 < int(per_page) <= GITHUB_MAX_PAGE_SIZE and len(cached_body) < int(per_page)
 
 
 class HttpCacheStore(Protocol):
@@ -180,17 +183,17 @@ def _used_delta_same_window(first: dict[str, str | int] | None, last: dict[str, 
 
     None when either sample is missing, the two fall in different windows or on different
     quota resources (GH-59: a response can be enforced on another window that shares the
-    reset epoch), or a value is not numeric. This is the shared counter's movement, every
-    client on the token, measured after the first response: on a quiet token it equals
-    ``attempts - not_modified_requests - 1``, the job's own charged requests. A gap beyond
-    that is another client, or calls this summary cannot see.
+    reset epoch) or the resource is unknown, or a value is not numeric. This is the shared
+    counter's movement, every client on the token, measured from the first response on. Read it
+    against ``own_charged_after_first_response`` in the same summary: on a quiet token the two
+    are equal, and a gap is another client or calls this summary cannot see.
     """
     if not first or not last:
         return None
     if not first.get("reset") or str(first["reset"]) != str(last.get("reset")):
         return None
-    if first.get("resource") != last.get("resource"):
-        return None
+    if not first.get("resource") or first.get("resource") != last.get("resource"):
+        return None  # different or unknown windows are not comparable
     try:
         return int(str(last["used"])) - int(str(first["used"]))
     except (KeyError, TypeError, ValueError):
@@ -209,6 +212,9 @@ class _RequestAttribution:
         self.logical_requests = 0
         self.attempts = 0
         self.not_modified_count = 0
+        # GH-373: charged responses after the first one. The companion of
+        # `used_delta_same_window`, which starts at the first response.
+        self.charged_after_first_response = 0
         self.rate_limit_first: dict[str, str | int] | None = None
         self.rate_limit_last: dict[str, str | int] | None = None
         self.rate_limit_reset_epochs: set[str] = set()
@@ -299,6 +305,8 @@ class _RequestAttribution:
         with _ATTRIBUTION_LOCK:
             if self.rate_limit_first is None:
                 self.rate_limit_first = sample
+            elif status != 304:
+                self.charged_after_first_response += 1
             self.rate_limit_last = sample
             if reset := str(sample["reset"]):
                 self.rate_limit_reset_epochs.add(reset)
@@ -335,11 +343,12 @@ class _RequestAttribution:
                     # token contributes, so it is not this job's spend; it is what shows
                     # whether `attempts` undercounts.
                     "used_delta_same_window": _used_delta_same_window(self.rate_limit_first, self.rate_limit_last),
+                    "own_charged_after_first_response": self.charged_after_first_response,
                 },
                 "rate_limit_note": "Header values are samples, not a per-job quota delta.",
                 "used_delta_note": (
                     "Shared counter from the run's first response to its last (all clients on this token), "
-                    "not this job's spend. On a quiet token it equals attempts - not_modified_requests - 1."
+                    "not this job's spend. On a quiet token it equals own_charged_after_first_response."
                 ),
             }
 
