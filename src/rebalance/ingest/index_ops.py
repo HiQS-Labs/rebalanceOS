@@ -1730,6 +1730,27 @@ def _refresh_dashboard_note(
     }
 
 
+def github_device_delay_seconds(*, artifact_sync_days: int | None, github_in_scope: bool, dry_run: bool) -> int:
+    """Seconds the scheduled hourly GitHub refresh should wait before its first GitHub request (GH-373).
+
+    Devices that share one GitHub quota were all firing the hourly job in the same minute,
+    so their runs landed on the counter together. Each device can set
+    ``github_sync_device_delay_minutes`` to start at a different minute instead, the way
+    the fleet Git Pulse collector already de-conflicts with an in-job delay (GH-282).
+
+    Exactly one caller waits: the hourly narrow-window refresh, recognised here by
+    ``artifact_sync_days``, which only that job passes. The daily refresh, the CLI, the
+    MCP tool and the dashboard all leave it unset and never wait; a dry run touches
+    nothing and waits for nothing. No timer or plist is involved, so nothing needs a
+    launchd reload to change a device's delay.
+    """
+    if dry_run or not github_in_scope or artifact_sync_days is None:
+        return 0
+    from rebalance.ingest.config import get_github_sync_device_delay_minutes
+
+    return get_github_sync_device_delay_minutes() * 60
+
+
 def refresh_index(
     database_path: Path,
     *,
@@ -1785,6 +1806,20 @@ def refresh_index(
                 }
             )
             requested_scopes = [s for s in requested_scopes if s != "vault"]
+
+    # GH-373: placed before the token lookup below, which is this function's first
+    # GitHub request. It waits only for the scheduled hourly narrow-window refresh.
+    device_delay = github_device_delay_seconds(
+        artifact_sync_days=artifact_sync_days,
+        github_in_scope="github" in requested_scopes,
+        dry_run=dry_run,
+    )
+    if device_delay:
+        logger.info(
+            "GitHub refresh: waiting %d minute(s) before the first GitHub request (github_sync_device_delay_minutes)",
+            device_delay // 60,
+        )
+        time.sleep(device_delay)
 
     resolved_token = ""
     if "github" in requested_scopes:

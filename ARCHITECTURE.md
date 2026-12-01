@@ -141,7 +141,7 @@ Raw incoming sources have a priority, a collector module, and a target table. Th
 
 | Priority | Source | Collector | Storage | Vectorized | Status |
 |----------|--------|-----------|---------|------------|--------|
-| P1 | GitHub | `github_scan.py` + `github_knowledge.py` + `github_readiness.py` + `github_reconciliation.py` | `github_activity`, `github_repo_meta`, `github_branches`, `github_items`, `github_comments`, `github_documents`, `github_embeddings` | Yes — structured repo signals plus semantic corpus for issues, PRs, comments, reviews, commit messages, and issue/PR reconciliation | Active |
+| P1 | GitHub | `github_scan.py` + `github_knowledge.py` + `github_readiness.py` + `github_reconciliation.py` | `github_activity`, `github_repo_meta`, `github_branches`, `github_items`, `github_comments`, `github_documents`, `github_embeddings`, `github_http_cache` | Yes — structured repo signals plus semantic corpus for issues, PRs, comments, reviews, commit messages, and issue/PR reconciliation | Active |
 | P1 | Obsidian Vault | `note_ingester.py` + `embedder.py` | `vault_files`, `chunks`, `keywords`, `links`, `embeddings` | **Yes** — Qwen3-Embedding-0.6B, 1024-dim, sqlite-vec | Active |
 | P2 | Google Calendar | `calendar.py` | `calendar_events` table (default window 30d back / 7d forward; no auto-deletion) | No — structured event data | Active |
 | P3 | Sleuth reminders (Slack) | `sleuth_reminders.py` | `sleuth_reminders` table | No — structured reminder rows | Active |
@@ -399,6 +399,12 @@ GitHub artifacts (writer: github_knowledge.py; schema in `ingest/db/`)
   github_documents           — per-artifact embeddable document rows
   github_embeddings          — sqlite-vec virtual table for artifact embeddings
   github_embedding_meta      — model name + dim for the GitHub corpus
+
+GitHub HTTP cache (writer: ingest/_http.py, through db/github_http_cache.py; GH-373)
+  github_http_cache          — per exact list URL, the ETag GitHub last returned and the
+                               body it came with; replayed when GitHub answers 304, so an
+                               unchanged list costs no quota. A derived cache: safe to drop,
+                               the next refresh refills it.
 
 Unified Semantic Index (single writer: the `semantic` collector stage in index_ops.py)
   semantic_documents         — canonical cross-source document rows (vault chunks +

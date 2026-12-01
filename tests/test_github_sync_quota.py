@@ -1,0 +1,345 @@
+"""Per-device start delay for the hourly GitHub refresh, and the quota log command (GH-373).
+
+The delay is what lets devices that share one GitHub quota stop starting in the same
+minute. It is read from device-local config and applies to exactly one caller: the
+scheduled hourly narrow-window refresh. The quota log is the operator's timeline of that
+shared quota between runs.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from typer.testing import CliRunner
+
+from rebalance.cli import app
+from rebalance.ingest import config as config_module
+from rebalance.ingest import index_ops
+from rebalance.ingest.config import (
+    get_github_sync_conditional_requests_enabled,
+    get_github_sync_device_delay_minutes,
+    get_github_sync_metadata_max_age_hours,
+    set_github_sync_conditional_requests_enabled,
+    set_github_sync_device_delay_minutes,
+    set_github_sync_metadata_max_age_hours,
+)
+from rebalance.ingest.db.github_http_cache import GithubHttpCache
+from rebalance.ingest.github_knowledge import GitHubKnowledgeSyncResult
+
+runner = CliRunner()
+
+
+def _config(monkeypatch, tmp_path: Path, **values) -> None:
+    path = tmp_path / "rbos.config"
+    path.write_text(json.dumps(values), encoding="utf-8")
+    monkeypatch.setattr(config_module, "CONFIG_PATH", path)
+
+
+# ---------------------------------------------------------------- the settings themselves
+
+
+def test_device_delay_defaults_to_zero_and_clamps_to_45(monkeypatch, tmp_path: Path) -> None:
+    _config(monkeypatch, tmp_path)
+    assert get_github_sync_device_delay_minutes() == 0
+    for raw, expected in ((30, 30), (90, 45), (-5, 0), ("soon", 0), (None, 0), ("45", 45)):
+        _config(monkeypatch, tmp_path, github_sync_device_delay_minutes=raw)
+        assert get_github_sync_device_delay_minutes() == expected, raw
+
+
+def test_device_delay_setter_round_trips_and_rejects_out_of_range(monkeypatch, tmp_path: Path) -> None:
+    _config(monkeypatch, tmp_path)
+    set_github_sync_device_delay_minutes(30)
+    assert get_github_sync_device_delay_minutes() == 30
+    for bad in (46, -1, "soon"):
+        with pytest.raises(ValueError):
+            set_github_sync_device_delay_minutes(bad)
+    assert get_github_sync_device_delay_minutes() == 30  # a refused write changes nothing
+
+
+def test_metadata_max_age_defaults_to_24_hours(monkeypatch, tmp_path: Path) -> None:
+    _config(monkeypatch, tmp_path)
+    assert get_github_sync_metadata_max_age_hours() == 24.0
+    _config(monkeypatch, tmp_path, github_sync_metadata_max_age_hours=6)
+    assert get_github_sync_metadata_max_age_hours() == 6.0
+    _config(monkeypatch, tmp_path, github_sync_metadata_max_age_hours="soon")
+    assert get_github_sync_metadata_max_age_hours() == 24.0
+    set_github_sync_metadata_max_age_hours(0)
+    assert get_github_sync_metadata_max_age_hours() == 0.0
+    with pytest.raises(ValueError):
+        set_github_sync_metadata_max_age_hours(-1)
+
+
+def test_conditional_requests_default_on_and_can_be_switched_off(monkeypatch, tmp_path: Path) -> None:
+    _config(monkeypatch, tmp_path)
+    assert get_github_sync_conditional_requests_enabled() is True
+    set_github_sync_conditional_requests_enabled(False)
+    assert get_github_sync_conditional_requests_enabled() is False
+
+
+# ---------------------------------------------------------------- A7: when the delay applies
+
+
+@pytest.mark.parametrize(
+    ("artifact_sync_days", "github_in_scope", "dry_run", "expected"),
+    [
+        (7, True, False, 1800),  # the hourly narrow-window refresh, key set to 30
+        (None, True, False, 0),  # daily refresh, CLI, MCP tool: never wait
+        (7, False, False, 0),  # GitHub not in scope
+        (7, True, True, 0),  # a dry run touches nothing and waits for nothing
+    ],
+)
+def test_device_delay_only_applies_to_the_scheduled_hourly_refresh(
+    monkeypatch, tmp_path: Path, artifact_sync_days, github_in_scope, dry_run, expected
+) -> None:
+    _config(monkeypatch, tmp_path, github_sync_device_delay_minutes=30)
+    delay = index_ops.github_device_delay_seconds(
+        artifact_sync_days=artifact_sync_days, github_in_scope=github_in_scope, dry_run=dry_run
+    )
+    assert delay == expected
+
+
+def test_device_delay_is_zero_when_the_key_is_unset(monkeypatch, tmp_path: Path) -> None:
+    _config(monkeypatch, tmp_path)
+    assert index_ops.github_device_delay_seconds(artifact_sync_days=7, github_in_scope=True, dry_run=False) == 0
+
+
+class _Stop(Exception):
+    """Raised by the token spy so the refresh stops the moment it is past the delay."""
+
+
+def _refresh_until_token(monkeypatch, tmp_path: Path, events: list[str], **kwargs):
+    """refresh_index up to its token lookup, with the sleep observed.
+
+    The token lookup is the function's first step on the way to a GitHub request, so
+    stopping there proves the delay ran first, and no collector or network is ever reached.
+    """
+    sleeps: list[float] = []
+    monkeypatch.setattr(index_ops.time, "sleep", lambda seconds: (sleeps.append(seconds), events.append("sleep")))
+
+    def _token() -> str:
+        events.append("token")
+        raise _Stop
+
+    monkeypatch.setattr(index_ops, "get_github_token", _token)
+    with pytest.raises(_Stop):
+        index_ops.refresh_index(
+            tmp_path / "rebalance.db",
+            scope=["github"],
+            update_dashboard_note=False,
+            precompute_next_actions=False,
+            **kwargs,
+        )
+    return sleeps
+
+
+def test_hourly_refresh_waits_before_its_first_github_request(monkeypatch, tmp_path: Path) -> None:
+    _config(monkeypatch, tmp_path, github_sync_device_delay_minutes=2)
+    events: list[str] = []
+
+    sleeps = _refresh_until_token(monkeypatch, tmp_path, events, artifact_sync_days=7)
+
+    assert sleeps == [120]
+    assert events == ["sleep", "token"]
+
+
+def test_other_callers_of_refresh_index_never_wait(monkeypatch, tmp_path: Path) -> None:
+    _config(monkeypatch, tmp_path, github_sync_device_delay_minutes=2)
+    events: list[str] = []
+
+    for kwargs in ({"since_days": 30}, {"artifact_sync_days": 7, "dry_run": True}):
+        events.clear()
+        sleeps = _refresh_until_token(monkeypatch, tmp_path, events, **kwargs)
+        assert sleeps == [], kwargs
+        assert events == ["token"], kwargs
+
+
+# ---------------------------------------------------------------- the orchestrator hands over one cache
+
+
+def _sync_result() -> GitHubKnowledgeSyncResult:
+    return GitHubKnowledgeSyncResult(
+        repo_full_name="example/repo",
+        branches_synced=0,
+        issues_synced=0,
+        prs_synced=0,
+        comments_synced=0,
+        commits_synced=0,
+        checks_synced=0,
+        docs_built=0,
+        milestones_synced=0,
+        labels_synced=0,
+        releases_synced=0,
+        elapsed_seconds=0.0,
+    )
+
+
+def _run_github_refresh(monkeypatch, tmp_path: Path):
+    from rebalance.ingest.project_inference import AutoPromoteSummary
+
+    with (
+        patch("rebalance.ingest.index_ops._resolve_repos_for_refresh", return_value=["example/repo"]),
+        patch("rebalance.ingest.index_ops._external_repos", return_value=[]),
+        patch("rebalance.ingest.github_scan.sync_pushed_repos"),
+        patch("rebalance.ingest.github_scan.scan_github") as mock_scan,
+        patch("rebalance.ingest.github_scan.filter_ignored_repo_activity", return_value=[]),
+        patch("rebalance.ingest.github_scan.upsert_github_activity"),
+        patch("rebalance.ingest.github_knowledge.sync_github_repo", return_value=_sync_result()) as mock_sync_repo,
+        patch("rebalance.ingest.github_direct_commits.capture_direct_commits"),
+        patch("rebalance.ingest.github_commit_backfill.backfill_repos", return_value=[]),
+        patch("rebalance.ingest.github_direct_commits.sync_direct_commit_documents", return_value={}),
+        patch("rebalance.ingest.semantic_index.sync_github_documents", return_value={}),
+        patch("rebalance.ingest.github_knowledge.embed_github_documents"),
+        patch("rebalance.ingest.watchlist_guard.snapshot_and_detect", return_value={"ok": True}),
+        patch("rebalance.ingest.project_inference.sync_commit_threshold_promotions") as mock_auto_promote,
+    ):
+        mock_scan.return_value.login = "tester"
+        mock_scan.return_value.total_events = 0
+        mock_scan.return_value.repo_activity = []
+        mock_scan.return_value.events = []
+        mock_auto_promote.return_value = AutoPromoteSummary(
+            enabled=False, threshold=3, candidates_evaluated=0, promoted=[]
+        )
+        index_ops._refresh_github(
+            tmp_path / "rebalance.db", token="ghp_test", since_days=30, repos=[], dry_run=False, artifact_sync_days=7
+        )
+    return mock_sync_repo
+
+
+def test_refresh_hands_one_cache_to_every_repo_sync(monkeypatch, tmp_path: Path) -> None:
+    _config(monkeypatch, tmp_path)
+    mock_sync_repo = _run_github_refresh(monkeypatch, tmp_path)
+    kwargs = mock_sync_repo.call_args.kwargs
+
+    assert isinstance(kwargs["etag_cache"], GithubHttpCache)
+    assert kwargs["slow_metadata_max_age_seconds"] == 24 * 3600
+
+
+def test_switching_conditional_requests_off_hands_over_no_cache(monkeypatch, tmp_path: Path) -> None:
+    _config(monkeypatch, tmp_path, github_sync_conditional_requests_enabled=False, github_sync_metadata_max_age_hours=0)
+    mock_sync_repo = _run_github_refresh(monkeypatch, tmp_path)
+    kwargs = mock_sync_repo.call_args.kwargs
+
+    assert kwargs["etag_cache"] is None
+    assert kwargs["slow_metadata_max_age_seconds"] == 0.0
+
+
+# ---------------------------------------------------------------- A8: the quota log command
+
+_RATE_LIMIT = {
+    "resources": {
+        "core": {"limit": 5000, "remaining": 4321, "used": 679, "reset": 1900000000},
+        "graphql": {"limit": 5000, "remaining": 4900, "used": 100, "reset": 1900003600},
+        "search": {"limit": 30, "remaining": 30, "used": 0, "reset": 1899999900},
+    }
+}
+
+
+class _RateLimitResponse:
+    status = 200
+    headers = {"x-ratelimit-remaining": "4999"}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def read(self):
+        return json.dumps(_RATE_LIMIT).encode()
+
+
+def _quota_log_env(monkeypatch, tmp_path: Path, token: str = "ghp_test") -> Path:
+    log_dir = tmp_path / "logs"
+    monkeypatch.setenv("REBALANCE_AUTH_LOG_DIR", str(log_dir))
+    monkeypatch.setattr(config_module, "get_github_token", lambda: token)
+    return log_dir / "github_quota.jsonl"
+
+
+def test_quota_log_appends_one_json_line_per_sample(monkeypatch, tmp_path: Path) -> None:
+    log_path = _quota_log_env(monkeypatch, tmp_path)
+    with patch("urllib.request.urlopen", lambda req, timeout=None: _RateLimitResponse()):
+        result = runner.invoke(app, ["github-quota-log"])
+
+    assert result.exit_code == 0, result.output
+    lines = log_path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    record = json.loads(lines[0])
+    assert set(record) == {"ts", "resources"}
+    assert record["resources"]["core"] == {"limit": 5000, "remaining": 4321, "used": 679, "reset": 1900000000}
+    assert set(record["resources"]) == {"core", "graphql", "search"}
+    assert "core 4321/5000" in result.output
+    assert "Appended 1 sample" in result.output
+    assert "github_http_job_summary" not in result.output
+
+
+def test_quota_log_honours_count_and_interval(monkeypatch, tmp_path: Path) -> None:
+    log_path = _quota_log_env(monkeypatch, tmp_path)
+    sleeps: list[float] = []
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    with patch("urllib.request.urlopen", lambda req, timeout=None: _RateLimitResponse()):
+        result = runner.invoke(app, ["github-quota-log", "--count", "3", "--interval", "5"])
+
+    assert result.exit_code == 0, result.output
+    assert len(log_path.read_text(encoding="utf-8").splitlines()) == 3
+    assert sleeps == [5.0, 5.0]  # between samples, not before the first or after the last
+
+
+def test_quota_log_can_append_to_a_chosen_file(monkeypatch, tmp_path: Path) -> None:
+    _quota_log_env(monkeypatch, tmp_path)
+    chosen = tmp_path / "elsewhere" / "quota.jsonl"
+    with patch("urllib.request.urlopen", lambda req, timeout=None: _RateLimitResponse()):
+        result = runner.invoke(app, ["github-quota-log", "--log-file", str(chosen)])
+
+    assert result.exit_code == 0, result.output
+    assert chosen.exists()
+
+
+def test_quota_log_without_a_token_exits_with_a_message_and_writes_nothing(monkeypatch, tmp_path: Path) -> None:
+    log_path = _quota_log_env(monkeypatch, tmp_path, token="")
+
+    result = runner.invoke(app, ["github-quota-log"])
+
+    assert result.exit_code == 2
+    assert "GitHub token not configured" in result.output
+    assert not log_path.exists()
+
+
+def test_quota_log_reports_a_github_failure(monkeypatch, tmp_path: Path) -> None:
+    _quota_log_env(monkeypatch, tmp_path)
+
+    def _unauthorized(req, timeout=None):
+        raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", hdrs={}, fp=None)
+
+    with patch("urllib.request.urlopen", _unauthorized):
+        result = runner.invoke(app, ["github-quota-log"])
+
+    assert result.exit_code == 1
+    assert "401" in result.output
+
+
+# ---------------------------------------------------------------- the config commands
+
+
+def test_config_commands_set_and_print_the_github_sync_settings(monkeypatch, tmp_path: Path) -> None:
+    _config(monkeypatch, tmp_path)
+
+    assert runner.invoke(app, ["config", "set-github-sync-device-delay", "30"]).exit_code == 0
+    assert runner.invoke(app, ["config", "get-github-sync-device-delay"]).output.strip().endswith("30")
+    assert runner.invoke(app, ["config", "set-github-sync-device-delay", "60"]).exit_code != 0
+
+    assert runner.invoke(app, ["config", "set-github-sync-metadata-max-age", "6"]).exit_code == 0
+    assert runner.invoke(app, ["config", "get-github-sync-metadata-max-age"]).output.strip().endswith("6.0")
+
+    ok = runner.invoke(app, ["config", "set-github-sync-conditional-requests", "false"])
+    assert ok.exit_code == 0, ok.output
+    assert runner.invoke(app, ["config", "get-github-sync-conditional-requests"]).output.strip().endswith("False")
+
+    saved = json.loads((tmp_path / "rbos.config").read_text(encoding="utf-8"))
+    assert saved["github_sync_device_delay_minutes"] == 30
+    assert saved["github_sync_metadata_max_age_hours"] == 6.0
+    assert saved["github_sync_conditional_requests_enabled"] is False

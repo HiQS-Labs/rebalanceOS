@@ -400,3 +400,40 @@ def github_close_candidates_cmd(
             )
             for line in item.evidence[:3]:
                 typer.echo(f"      {line}")
+
+
+@app.command("github-quota-log")
+def github_quota_log(
+    interval: float = typer.Option(60.0, "--interval", min=1.0, help="Seconds between samples"),
+    count: int = typer.Option(1, "--count", min=0, help="Samples to take; 0 keeps sampling until interrupted"),
+    log_file: Path | None = typer.Option(
+        None, "--log-file", help="Append here instead of temp/logs/github_quota.jsonl"
+    ),
+) -> None:
+    """Sample the GitHub API quota (a free endpoint) and append a timeline to a local log (GH-373).
+
+    Several devices and every app token on one account share one quota. This is the
+    timeline that shows when it dropped and how fast. It schedules nothing: run it in a
+    terminal when tracing a burst, with --count 0 to keep going.
+    """
+    from rebalance.ingest._http import GitHubHTTPError
+    from rebalance.ingest.config import get_github_token
+    from rebalance.ingest.github_quota import quota_log_path, record_quota_samples
+
+    token = (get_github_token() or "").strip()
+    if not token:
+        typer.echo("GitHub token not configured. Use `rebalance config set-github-token`.")
+        raise typer.Exit(2)
+    target = log_file or quota_log_path()
+    try:
+        samples = record_quota_samples(token, log_path=target, count=count, interval=interval)
+    except GitHubHTTPError as exc:
+        typer.echo(f"GitHub quota lookup failed: {exc.status} {exc.url}")
+        raise typer.Exit(1) from exc
+    for sample in samples:
+        core = sample["resources"]["core"]
+        graphql = sample["resources"]["graphql"]
+        typer.echo(
+            f"{sample['ts']}  core {core.get('remaining')}/{core.get('limit')}  graphql {graphql.get('remaining')}/{graphql.get('limit')}"
+        )
+    typer.echo(f"Appended {len(samples)} sample(s) to {target}")

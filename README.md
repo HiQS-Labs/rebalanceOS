@@ -741,6 +741,8 @@ rebalance github-scan --token <github-pat> --database rebalance.db             #
 rebalance github-close-candidates --repo owner/name --database rebalance.db    # open issues likely fixed by merged PRs
 rebalance github-close-loop --repo owner/name --output json                   # stale/draft/refinement PRs, undelivered closes, unshipped branches
 rebalance github-close-loop --repo owner/name --releases-scan ~/Documents/GitHub  # + read-only RELEASES ledger tasks, clone conflicts, drift
+rebalance github-quota-log --interval 60 --count 0                          # sample the shared GitHub quota (a free endpoint) into a timeline
+rebalance config set-github-sync-device-delay 30                             # stagger this device's hourly GitHub sync from others on the same quota
 rebalance calendar-sync --database rebalance.db                                # refresh calendar
 rebalance calendar-daily-report                                                # today's events + project breakdown
 rebalance calendar-weekly-report                                               # this week's summary + aggregator
