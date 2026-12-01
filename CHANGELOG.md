@@ -10,6 +10,24 @@
 > **not** reintroduce an `[Unreleased]` block — add to (or roll work into) the
 > current dated version instead. See AGENTS.md → "Versioning & Changelog".
 
+## [0.108.0] - 2026-11-30
+
+### Added
+
+- `rebalance github-quota-log` samples the GitHub API quota, a free endpoint that GitHub does not count, into an append-only timeline. Several devices and every app token on one account share that quota; this is the record that shows when it dropped and how fast. It schedules nothing: run it in a terminal when tracing a burst.
+- Three device-local settings for what the GitHub refresh spends, each with a get and a set command under `rebalance config`: whether conditional requests are on, how many hours cached labels and milestones are served before being checked again, and how many minutes the hourly refresh waits before its first GitHub request.
+- The hourly GitHub refresh's job summary now reports how many requests were conditional, how many came back unchanged, how many were served from the cache without a request, and how far GitHub's own shared counter moved across the run. That last number is every client's, not the job's; a large gap against the job's own request count is what an undercount looks like.
+
+### Changed
+
+- The GitHub refresh asks GitHub whether each per-repo list changed before downloading it, and reuses the stored copy when GitHub says it did not. An unchanged list no longer uses quota. What the tables hold is the same, and the first refresh after this change fills the cache, so the saving starts with the second.
+- Label and milestone lists are served from that cache for a day before being checked again, instead of being fetched on every hourly refresh. The release-readiness tool reads them on demand and already tolerated a day of lag.
+- Devices that share one GitHub quota can start the hourly refresh at different minutes through a per-device setting, so their runs stop landing on the counter together. No scheduled job changes and nothing needs reloading.
+
+### Fixed
+
+- Three older test-campaign summaries linked to plan documents that had since moved to the completed folder. The links now follow them, which clears the hosted docs job and the link check in the main suite on the default branch.
+
 ## [0.107.1] - 2026-11-11
 
 ### Fixed
