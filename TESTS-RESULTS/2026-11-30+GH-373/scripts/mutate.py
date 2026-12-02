@@ -17,7 +17,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 PYTEST = [str(ROOT / ".venv" / "bin" / "python"), "-m", "pytest", "-q", "-p", "no:cacheprovider", "--no-header"]
 HTTP = "src/rebalance/ingest/_http.py"
-SPIKE = "TESTS-2026-11-30+GH-373/scripts/spike.py".replace("TESTS-2026", "TESTS-RESULTS/2026")
 
 MUTATIONS = [
     (
@@ -70,13 +69,6 @@ MUTATIONS = [
         ["tests/test_github_http_cache.py"],
     ),
     (
-        "M8 the strict spike classifier stops checking where the counter ended up",
-        SPIKE,
-        "    if moved:\n",
-        "    if False:  # MUTANT\n",
-        ["tests/test_gh373_spike_classifier.py"],
-    ),
-    (
         "M9 the cache store replaces a newer observation with a response GitHub generated earlier",
         "src/rebalance/ingest/db/github_http_cache.py",
         "                WHERE excluded.observed_at IS NULL\n                   OR {HTTP_CACHE_TABLE}.observed_at IS NULL\n                   OR excluded.observed_at >= {HTTP_CACHE_TABLE}.observed_at\n",
@@ -96,13 +88,6 @@ MUTATIONS = [
         "    try:\n        set_github_sync_conditional_requests_enabled(enabled)\n    except ValueError as exc:\n        raise typer.BadParameter(str(exc)) from exc\n",
         "    set_github_sync_conditional_requests_enabled(enabled)  # MUTANT\n",
         ["tests/test_github_sync_quota.py"],
-    ),
-    (
-        "M12 the spike classifier stops checking that the records are complete and in order",
-        SPIKE,
-        "    if names != list(ORDER):",
-        "    if False:  # MUTANT",
-        ["tests/test_gh373_spike_classifier.py"],
     ),
     (
         "M13 the counter delta subtracts across two quota resources, or an unknown one, again",

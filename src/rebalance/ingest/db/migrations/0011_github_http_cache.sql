@@ -8,7 +8,9 @@
 -- saw. Only the repo root and its branches/labels/milestones/releases/pulls/issues list URLs
 -- are ever stored (time-varying `since=` URLs and per-item paths are not), so the table is
 -- bounded by the set of repos ever watched. It is a derived cache of this index, written only
--- by ingest/_http.py through db/github_http_cache.py, and safe to drop: the next sync refills it.
+-- by ingest/_http.py through db/github_http_cache.py, and safe to clear via
+-- `DELETE FROM github_http_cache` (do not `DROP TABLE`, because the migration stamp stays in
+-- place); the next sync refills it.
 --
 -- fetched_at is when GitHub last confirmed the body (a 200 or a 304), by the local clock.
 -- observed_at orders overlapping responses for one URL by GitHub's own clock: the daily and

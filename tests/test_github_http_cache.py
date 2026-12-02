@@ -21,7 +21,7 @@ from rebalance.ingest._http import GitHubClient, GitHubHTTPError, is_conditional
 from rebalance.ingest.db import db_connection, ensure_schema, run_migrations
 from rebalance.ingest.db import migrate
 from rebalance.ingest.db.github_http_cache import GithubHttpCache, HttpCacheEntry
-from rebalance.ingest.github_knowledge import sync_github_repo
+from rebalance.ingest.github_knowledge import purge_github_repo_data, sync_github_repo
 from rebalance.lib import time_ops
 
 API = "https://api.github.com"
@@ -887,3 +887,43 @@ def test_the_counter_delta_is_unavailable_when_a_resource_header_is_missing(gith
     client.get_json(f"{REPO}/labels")
 
     assert client.request_summary()["rate_limit_headers"]["used_delta_same_window"] is None
+
+
+# ---------------------------------------------------------------- round 4: R4-B1 per-repo purge
+
+
+def test_confirmed_repo_purge_removes_only_matching_http_cache_entries(tmp_path: Path) -> None:
+    db_path = tmp_path / "rebalance.db"
+    with db_connection(db_path, ensure_schema) as conn:
+        run_migrations(conn)
+
+    store = GithubHttpCache(db_path)
+    ts = "2026-12-01T12:00:00+00:00"
+    target_urls = [
+        f"{API}/repos/Org/Foo",
+        f"{API}/repos/org/foo/pulls?per_page=100&page=1&state=all",
+        f"{API}/repos/ORG/FOO/releases?per_page=100&page=1",
+    ]
+    sibling_urls = [
+        f"{API}/repos/org/foo-bar/pulls?per_page=100&page=1",
+        f"{API}/repos/org/foo_bar/labels?per_page=100&page=1",
+        "https://[bad/repos/org/foo/pulls",
+    ]
+    for url in target_urls + sibling_urls:
+        store.put(url, '"e"', "[]", ts)
+
+    preview = purge_github_repo_data(db_path, "org/foo", dry_run=True)
+    assert preview.row_counts["github_http_cache"] == 3
+    assert preview.total_rows == 3
+    assert preview.deleted_rows == 0
+    assert store.count() == 6
+
+    result = purge_github_repo_data(db_path, "org/foo", dry_run=False)
+    assert result.row_counts["github_http_cache"] == 3
+    assert result.total_rows == 3
+    assert result.deleted_rows == 3
+    assert store.count() == 3
+    for url in target_urls:
+        assert store.get(url) is None
+    for url in sibling_urls:
+        assert store.get(url) is not None

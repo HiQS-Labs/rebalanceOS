@@ -3,17 +3,20 @@
 One row per exact request URL: the ETag GitHub last returned, the body it came with, when
 GitHub last confirmed it, and when GitHub generated it. Written only through :class:`GithubHttpCache`, which the orchestrator
 hands to the shared HTTP client for the length of one refresh. A derived cache of this index:
-safe to drop, and the next refresh refills it.
+safe to clear via ``DELETE FROM github_http_cache`` (do not ``DROP TABLE``, because the migration
+stamp stays in place), and the next refresh refills it.
 
-Nothing here deletes. The table is bounded by the set of repos ever watched (only six list
-shapes per repo are ever stored), and the repository's rule for destructive operations has no
-exception for cache housekeeping, so an entry for a repo that left the watched set simply stays.
+Nothing prunes automatically. The table is bounded by the set of repos ever watched (only six list
+shapes per repo are ever stored), and confirmed per-repo purge (:func:`delete_repo_entries`) is the
+single deletion path.
 """
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 from typing import NamedTuple
+from urllib.parse import urlsplit
 
 from rebalance.ingest.db.connection import db_connection, table_exists
 
@@ -102,3 +105,33 @@ class GithubHttpCache:
             if not table_exists(conn, HTTP_CACHE_TABLE):
                 return 0
             return int(conn.execute(f"SELECT COUNT(*) FROM {HTTP_CACHE_TABLE}").fetchone()[0])
+
+
+def _repo_cache_urls(conn: sqlite3.Connection, repo_full_name: str) -> list[str]:
+    """Return cached URLs whose `/repos/<owner>/<repo>` path matches *repo_full_name*."""
+    if not table_exists(conn, HTTP_CACHE_TABLE):
+        return []
+    target = repo_full_name.strip().lower()
+    matched: list[str] = []
+    for (url,) in conn.execute(f"SELECT url FROM {HTTP_CACHE_TABLE}"):
+        try:
+            parts = urlsplit(url).path.strip("/").split("/")
+        except ValueError:
+            continue
+        if len(parts) >= 3 and parts[0] == "repos" and f"{parts[1]}/{parts[2]}".lower() == target:
+            matched.append(url)
+    return matched
+
+
+def count_repo_entries(conn: sqlite3.Connection, repo_full_name: str) -> int:
+    """Count cached HTTP responses belonging to *repo_full_name*."""
+    return len(_repo_cache_urls(conn, repo_full_name))
+
+
+def delete_repo_entries(conn: sqlite3.Connection, repo_full_name: str) -> int:
+    """Delete cached HTTP responses belonging to *repo_full_name* inside the caller's transaction."""
+    urls = _repo_cache_urls(conn, repo_full_name)
+    if not urls:
+        return 0
+    cursor = conn.executemany(f"DELETE FROM {HTTP_CACHE_TABLE} WHERE url = ?", [(url,) for url in urls])
+    return int(cursor.rowcount)

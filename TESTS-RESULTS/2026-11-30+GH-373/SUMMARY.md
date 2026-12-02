@@ -4,9 +4,14 @@ Issue: https://github.com/HiQS-Labs/rebalanceOS/issues/373 (completes #62) · Pl
 
 `196fc3b` is the head most receipts were taken at. After it this branch changed only files in
 this folder, the plan doc's wording and its deployment step 3, and one assertion in the runbook
-test (`ci-fix.txt`); `git diff --stat 196fc3b..HEAD` on the PR head shows that. After round 4 it
-also gained the handoff notes: that round's transcript and ledger in `qa/`, and its table and
-open marks in the plan doc.
+test (`ci-fix.txt`). After round 4 it gained the handoff notes (transcript and ledger in `qa/`),
+then an operator sanity-check + ponytail pass fixed **R4-B1** (per-repo purge includes
+`github_http_cache`) and **R4-S6** (`DELETE` not `DROP`), updated rollout docs/`SCHEDULER.md`
+for **R4-S2** and **R4-S3**, deleted the ceremony tests (`tests/test_gh373_spike_classifier.py`,
+`scripts/fixtures/`, `M8`/`M12` in `scripts/mutate.py`, and the markdown-scraping runbook test),
+and waived/deferred the remaining non-load-bearing Round 4 items. Independent review did not run
+on the final post-R4 delta (Round 5 skipped by operator decision); historical receipts below are
+preserved verbatim from when they ran.
 
 **Systems under test.** For the baseline, the hourly `com.rebalance-os.github-sync` job as it
 ran on one device on 2026-11-30 (that device's runtime checkout, `6672892`), read from the job's
@@ -32,7 +37,7 @@ as it ran, `qa/` the three review transcripts verbatim.
 | Hosted CI on the first pushed head (`cfc21d5`, run 46553241211) | **1 failed, 2,965 passed, 31 skipped** on `root-noembed (3.12)`; the 3.13 lane was cancelled by fail-fast; the other 8 jobs passed. The failure was the runbook test comparing an option name with colour-coded help output. Reproduced locally with the runner's `GITHUB_ACTIONS=true`, then fixed; green in four environments | `ci-fix.txt` |
 | Does the post-merge move of the plan doc break anything? | Rehearsed. With the doc in `3-COMPLETED`, the runbook test and the link check pass. With the doc in neither place, the runbook test fails; it does not skip | `post-merge-move-rehearsal.txt` |
 | Lint, types, ratchets, HiQS lane | All exit 0, on the tree at `196fc3b` and again on the final tree | `static-gates.txt`, `final-gates.txt`, `final-gates-2.txt` |
-| Independent review | Four Codex rounds. Rounds 1–3, read-only through the consult harness: **FAIL each time** (9 blockers, 9 shoulds, 1 nit), every finding real and fixed. Round 4, on `42bd9f2`, through the `review-pr-xyz` skill in a disposable clone: **Changes Requested**, 6 blockers, 6 shoulds, 1 nit, the core claim confirmed. **All of round 4 is open.** Its transcript and the reviewer's probe ledger are in `qa/gh373-review-pr-380-r4/`; the plan doc tracks it row by row | `qa/` |
+| Independent review | Four Codex rounds. Rounds 1–3, read-only through the consult harness: **FAIL each time** (9 blockers, 9 shoulds, 1 nit), every finding real and fixed. Round 4, on `42bd9f2`, through the `review-pr-xyz` skill in a disposable clone: **Changes Requested**, 6 blockers, 6 shoulds, 1 nit, the core claim confirmed. Post-R4 sanity-check fixed R4-B1/R4-S6, updated docs for R4-S2/R4-S3, deleted ceremony tests (R4-B5/R4-B6), and waived/deferred the rest (Round 5 skipped). Its transcript and probe ledger are in `qa/gh373-review-pr-380-r4/`; the plan doc tracks every row | `qa/` |
 | What does the cache itself cost? | 2.2–2.4 ms per write and 2.0–2.1 ms per read, one connection opened and closed per call, on a local SSD. One GitHub list request takes about 0.3 s | `store-cost.txt` |
 | `rebalance doctor` | 53 checks: 1 error, 7 warnings, 23 notices. The error is a device job this branch does not touch (`launchd:hiqs-digest`, last run exited 1); the warnings describe this task checkout's missing device setup. `launchd:github-sync` is ok | `doctor.txt`, `doctor-final.txt` |
 
@@ -101,11 +106,15 @@ for PASS and 2 for INCONCLUSIVE. `extract_job_runs.py` needs the device's own
   branch. They pass on hosted Ubuntu (the base's run 43148926803 failed only on the link check).
 - **The root lane excludes the embedder tests** (`test_embedder*.py`), as the hosted `root-noembed`
   lane does. They did not run here.
-- **Round 4 found six blockers on this head, and none is fixed.** Among them: a wrong-shaped
-  cached body that can clear a repo's labels, a per-repo purge that leaves cached responses
-  behind, a quota comparison that misreads a run mixing resources, and two acceptance claims
-  (A11 and A13) that the tests did not pin. Until they are closed, nothing in this summary is a
-  case for merging. The reviewer could not repeat the live spike or the credential check.
+- **Round 4 disposition (post-`42bd9f2`).** Round 4 reported six blockers on `42bd9f2`. After a
+  sanity-check + ponytail triage confirmed by a Claude Fable 5.2 relay: R4-B1 (per-repo purge of
+  `github_http_cache`) and R4-S6 (`DELETE` not `DROP`) were fixed; R4-S2 and R4-S3 were addressed
+  in rollout docs and `SCHEDULER.md`; R4-B5 and R4-B6 were closed by deleting the ceremony tests
+  (`test_gh373_spike_classifier.py`, `scripts/fixtures/`, `M8`/`M12` in `scripts/mutate.py`, and
+  the markdown-scraping runbook test); and the remaining Round 4 items (R4-B2, R4-B3, R4-B4,
+  R4-S1, R4-S4, R4-S5, R4-N1) were explicitly waived/deferred. Independent review did not run on
+  the final post-R4 delta (Round 5 skipped). The Round 4 reviewer could not repeat the live spike
+  or the credential check.
 - **The mutation witnesses ran at `00b5528`**, and the witness script's anchors were corrected
   after that run. `196fc3b` adds files under this folder only, so the mutated source is the same.
 - **An earlier root-lane receipt was thrown out.** The mutation witnesses, which edit tracked

@@ -78,9 +78,11 @@ since GH-175 **no two jobs share a minute**:
 - **`github-sync` can wait before it starts on a given device (GH-373).** Devices
   that share one GitHub quota all fire this job at :45, so their runs land on
   that counter in the same few minutes. A device that sets
-  `github_sync_device_delay_minutes` (`rebalance config
-  set-github-sync-device-delay 30`, range 0–30) sleeps that long before its
-  first GitHub request. The timer above does not change and nothing is reloaded:
+  `github_sync_device_delay_minutes` (for example `0`, `5`, `10` across three
+  devices via `rebalance config set-github-sync-device-delay 5`, range 0–30)
+  sleeps that long before the job's `github,focus5` collector loop runs, so the
+  delay holds back Focus 5 on staggered devices as well as the first GitHub
+  request. The timer above does not change and nothing is reloaded:
   the wait is read from device-local config inside the job, the same shape as the
   fleet Git Pulse collector's device delay. Only this job's narrow-window refresh
   waits; the daily refresh, the CLI, the MCP tool and dry runs never do. Each

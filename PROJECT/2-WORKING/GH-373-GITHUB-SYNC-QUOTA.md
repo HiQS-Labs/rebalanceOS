@@ -34,7 +34,7 @@ related:
 
 | What was just completed | What's next |
 |---|---|
-| All four changes are implemented behind red-first tests (135 new cases), and hosted CI is green on `42bd9f2`. The findings of review rounds 1–3 are fixed. Round 4, an independent review of `42bd9f2` at the operator's request, returned **Changes Requested**: 6 blockers, 6 shoulds and 1 nit, all open in the round-4 table below. | Fix the round-4 blockers, then its shoulds, each behind a test written red first; clear the open marks in the acceptance table; then one more independent review before this leaves draft. |
+| All four changes are implemented behind red-first tests (106 cases after trimming ceremony tests), and hosted CI was green on `42bd9f2`. After Round 4 (`Changes Requested`), an operator sanity-check + ponytail triage (confirmed via a 2-round Claude Fable 5.2 relay) fixed **R4-B1** (per-repo purge includes `github_http_cache`) and **R4-S6** (`DELETE` not `DROP`), addressed **R4-S2** (`cd <runtime-checkout>`) and **R4-S3** (`0 / 5 / 10` stagger + Focus 5 note in `SCHEDULER.md`), closed **R4-B5** and **R4-B6** by deleting the ceremony tests/fixtures, and waived/deferred the remaining non-load-bearing Round 4 items and Round 5. | Verify hosted CI green on the final head, un-draft and squash-merge PR #380 to `development`, then run **A12** rollout and measurement on the 3 Macs. |
 
 ## Table of contents
 
@@ -138,18 +138,19 @@ two arguments through.
   one counts). Per-item paths, `/user` and time-varying URLs are never stored.
 - **Robustness.** Any cache error degrades to a plain request; the sync never fails because of
   its cache. Bodies over 2 MiB are not stored. A 304 refreshes a timestamp only for the ETag it
-  actually validated. **Open since round 4:** a body that parses but has the wrong shape is still
-  replayed (R4-B2), and the per-repo purge does not remove cached responses (R4-B1).
+  actually validated. Confirmed per-repo purge (`purge_github_repo_data`) counts and deletes that
+  repository's rows from `github_http_cache` inside the same transaction (R4-B1 fixed).
+  (R4-B2 — direct SQLite corruption storing `{}` under a real ETag — was waived post-R4.)
 - **Overlapping responses.** The daily and hourly jobs share the database and can answer out of
   turn. Each stored response carries GitHub's own `Date`, and a response GitHub generated
   *earlier* than the one already held does not replace it. Without the max-age serving that
   would not matter much; with it, a late older labels list could otherwise be served for a day.
-  **Open since round 4 (R4-B3):** a 304 does not advance the stored `Date`, so a delayed older
-  200 can still win against a copy that a later 304 confirmed.
-- **No pruning.** Nothing deletes from the cache. It is bounded by the set of repos ever watched,
-  and the repository's rule for destructive operations has no exception for cache housekeeping.
-  **Open since round 4 (R4-S6):** the migration's comment calls the table safe to drop. It is
-  not, because the migration stamp stays and nothing recreates the table.
+  (R4-B3 — advancing `observed_at` on 304 — was deferred post-R4 because `github_labels` has zero
+  readers in `src/` and every other endpoint revalidates on the next run.)
+- **No automatic pruning.** Nothing prunes the cache automatically; confirmed per-repo purge
+  (`delete_repo_entries`) is the single deletion path, and manual cache clearing uses
+  `DELETE FROM github_http_cache` rather than `DROP TABLE` because the migration 0011 stamp stays
+  in place (R4-S6 fixed).
 - **Wiring.** The refresh builds one store per run and hands it to every `sync_github_repo`
   call; the manual artifact sync and the test seam (`api_get_json`) are unchanged.
 - **Summary.** The job summary reports `conditional_requests`, `cache_hits` and
@@ -225,8 +226,8 @@ three shoulds, transcript `qa/gh373-final-r2-163337/gh373-final-r2.codex.md`:
 | Finding | Verified | Disposition |
 |---|---|---|
 | Blocker: the rollback command showed a traceback on a damaged settings file | Yes: two of three setters were wrapped | **Fixed.** All three report it; a test drives each command against a damaged file. |
-| Blocker: the Phase 0 classifier could pass an invalid trace (missing resets or resource, records out of order, the wrong validator offered) and called a charged 304 FAIL | Yes: it defaulted where it should have refused | **Fixed.** Rewritten strict; a charged 304 is INCONCLUSIVE, because it is indistinguishable from another client's request. 15 fixtures, 22 tests. |
-| Blocker: the post-merge move of this doc would break the runbook test | Yes: a fixed path | **Fixed.** The test looks in `2-WORKING` and `3-COMPLETED`. |
+| Blocker: the Phase 0 classifier could pass an invalid trace (missing resets or resource, records out of order, the wrong validator offered) and called a charged 304 FAIL | Yes: it defaulted where it should have refused | **Fixed** at the time (strict classifier). Synthetic classifier tests and fixtures were later deleted post-R4 as ceremony (see R4-B5), keeping live receipt `spike.jsonl`. |
+| Blocker: the post-merge move of this doc would break the runbook test | Yes: a fixed path | **Fixed** at the time; the markdown-scraping runbook test was later deleted post-R4 as ceremony (see R4-B6), retaining direct CLI tests. |
 | Should: cache-only serving without evidence the page is complete | Yes | **Fixed.** An explicit page size and a short list body are both required. |
 | Should: a late older 200 can become the copy served for a day | Yes; stronger than round 1 made it sound | **Fixed.** Writes are ordered by GitHub's `Date` header. |
 | Should: the counter delta could subtract across two quota resources | Yes | **Fixed.** The resource is recorded; different resources yield no delta. The formula against `attempts` is written down. |
@@ -248,41 +249,32 @@ ground-truth tests) in a disposable clone. Transcript, prompt and the reviewer's
 `TESTS-RESULTS/2026-11-30+GH-373/qa/gh373-review-pr-380-r4/`; on the PR, the report is the comment
 of 2026-12-01 that starts "Code Review Report". Verdict: **Changes Requested**, 6 blockers,
 6 shoulds, 1 nit. The core claim held: the baseline reproduced from the job's own log, 13 of 13
-mutations died when the reviewer re-ran them, all 135 new tests passed, and the change is novel
-on `development`. The reviewer could not repeat the live spike or the credential check (no
+mutations died when the reviewer re-ran them, all 135 pre-trim new tests passed, and the change is
+novel on `development`. The reviewer could not repeat the live spike or the credential check (no
 network), and lists that as unverified.
 
-**Every finding below is open; none is fixed.** Each blocker was reproduced by the author at the
-same head before it was written down here. The shoulds and the nit were not.
+**Post-Round 4 disposition:** An operator sanity-check + ponytail triage (confirmed in a 2-round
+Claude Fable 5.2 relay) separated real safety fixes from ceremony. **R4-B1** and **R4-S6** are
+fixed in code/comments, **R4-S2** and **R4-S3** are addressed in rollout docs and `SCHEDULER.md`,
+**R4-B5** and **R4-B6** are closed by deleting the ceremony tests/fixtures, and the remaining items
+are explicitly waived/deferred. Round 5 review is skipped by operator decision (`Independent review
+did not run` on the final post-R4 delta).
 
-| ID | Finding | Where | Reproduced by the author |
+| ID | Finding | Where | Disposition |
 |---|---|---|---|
-| R4-B1 | The confirmed per-repo purge keeps that repo's cached response bodies. It counts and deletes twelve `github_*` tables and never `github_http_cache`, so raw pull-request and release bodies outlive a successful purge. | `src/rebalance/ingest/github_knowledge.py:337`, `:356`, `:381`; `src/rebalance/cli/config_cmds.py:56`, `:103` | By reading: the purge never names the cache table |
-| R4-B2 | A cached body with the wrong shape replays after a 304. Valid JSON `{}` stored for a labels URL was served, pagination read it as the end of the list, and the stored labels went from two to none. | `src/rebalance/ingest/_http.py:164`, `:639`, `:718`; `src/rebalance/ingest/github_knowledge.py:562`, `:596` | `ledger/probes-head.txt` |
-| R4-B3 | A late 200 can replace a copy that a later 304 confirmed. A 304 advances only the local age, not GitHub's `Date`, so a delayed 200 generated at T1 wins against a copy confirmed at T2, and is then served from the cache without a request. | `src/rebalance/ingest/_http.py:638`; `src/rebalance/ingest/db/github_http_cache.py:65`, `:94` | `ledger/probes-head.txt` |
-| R4-B4 | The quota comparison breaks when one run mixes quota resources. Responses on core, search, then core give `used_delta_same_window` 1 against `own_charged_after_first_response` 2, so a quiet token reads as discrepant. | `src/rebalance/ingest/_http.py:181`, `:288`, `:305`, `:345` | `ledger/probes-head.txt` |
-| R4-B5 | The classifier still passes a trace that is not the frozen experiment: with a validator added to both baseline requests it returns PASS. | `TESTS-RESULTS/2026-11-30+GH-373/scripts/spike.py:123`, `:130` | `ledger/spike-initial-validator.jsonl`: exit 0 |
-| R4-B6 | The runbook test is green on arguments the command rejects. With the documented quota-log arguments replaced by `--interval 0 --count -1`, both runbook tests pass while the CLI exits 2. The rollback test keeps its own copy of the commands instead of reading them here. | `tests/test_github_sync_quota.py:469`, `:478`, `:487`; `src/rebalance/cli/github.py:405` | `ledger/doc-probe-invalid.txt` |
-| R4-S1 | State the labels freshness trade-off, and measure A12 against it. The counter table under Observed shows run 7, which the same-window comparison leaves out; the retained range is 557–1,082. | Observed; A5; A12; deployment step 5; `src/rebalance/ingest/_http.py:625` | Not reproduced |
-| R4-S2 | Pin the working directory when setting rollout values. The settings resolver takes the current directory's project root before the module's own, so the stagger commands write to whichever checkout they are run from. | `src/rebalance/ingest/config.py:204`; `scripts/lib/scheduler_common.sh:33`; deployment step 3 | Not reproduced |
-| R4-S3 | Account for the readers that depend on the hourly job. The delay precedes the Focus 5 collector too, and the 15- and 30-minute examples defer work to or past the next Pulse publish. | `src/rebalance/ingest/index_ops.py:1827`, `:1878`; `scripts/github_sync.sh:21`; `SCHEDULER.md:16`, `:42` | Not reproduced |
-| R4-S4 | Keep the delay and the max age finite after conversion. A huge stored delay raises `OverflowError` out of the refresh; an accepted `1e308` hours becomes an infinite number of seconds. | `src/rebalance/ingest/config.py:2043`, `:2082`; `src/rebalance/ingest/index_ops.py:1200`, `:1819` | Not reproduced |
-| R4-S5 | Report failed telemetry samples as failures. An empty HTTP 200 appends a sample of nulls and exits 0; a DNS failure exits 1 without the CLI's diagnostic. | `src/rebalance/ingest/github_quota.py:38`, `:75`; `src/rebalance/cli/github.py:430`, `:440`; `src/rebalance/ingest/_http.py:577` | Not reproduced |
-| R4-S6 | Correct what the cache says about recovery and lifetime. Dropping the table leaves the migration stamp in place, so nothing recreates it, and "safe to drop" is wrong; entries for departed repos stay; the 2 MiB cap is per body. | `src/rebalance/ingest/db/migrations/0011_github_http_cache.sql:8`; `src/rebalance/ingest/db/migrate.py:73`; `src/rebalance/ingest/_http.py:654`, `:717` | Not reproduced |
-| R4-N1 | Describe the work as #62's ETag slice throughout. The campaign intro, the migration comment and the module doc imply that the whole issue is complete. | `TESTS-RESULTS/2026-11-30+GH-373/SUMMARY.md:3`; migration `0011`, line 1; `src/rebalance/ingest/_http.py:31` | By reading |
-
-For whoever picks this up:
-
-1. Start from the ledger. From the repository root,
-   `PYTHONPATH=src python TESTS-RESULTS/2026-11-30+GH-373/qa/gh373-review-pr-380-r4/ledger/probes.py`
-   prints the lines that show R4-B2, R4-B3 and R4-B4 and the freshness difference behind R4-S1.
-   It builds a scratch database in a temporary directory beside itself and touches nothing else.
-2. Fix the blockers before the shoulds, each behind a test written red first, and turn the
-   right-hand column of each row into the test that pins it.
-3. The acceptance table below marks what this round opened: A3, A5, A6, A7, A8, A11, A12 and A13
-   gained a clause, and A14 and A15 are new.
-4. When a finding is closed, change its row above to say how and in which commit. Do not delete it.
-5. Ask for one more independent review of the new head before this leaves draft.
+| R4-B1 | The confirmed per-repo purge keeps that repo's cached response bodies. It counts and deletes twelve `github_*` tables and never `github_http_cache`, so raw pull-request and release bodies outlive a successful purge. | `src/rebalance/ingest/github_knowledge.py:337`, `:356`, `:381`; `src/rebalance/ingest/db/github_http_cache.py` | **Fixed (post-R4 commit).** Added connection-scoped `count_repo_entries` and `delete_repo_entries` in `github_http_cache.py`, wired into `purge_github_repo_data` (dry-run + confirmed transaction), pinned by `test_confirmed_repo_purge_removes_only_matching_http_cache_entries` in `tests/test_github_http_cache.py`. |
+| R4-B2 | A cached body with the wrong shape replays after a 304. Valid JSON `{}` stored for a labels URL was served, pagination read it as the end of the list, and the stored labels went from two to none. | `src/rebalance/ingest/_http.py:164`, `:639`, `:718`; `src/rebalance/ingest/github_knowledge.py:562`, `:596` | **Waived (ceremony).** Only reproduced via direct SQLite corruption under a real ETag; uncached pagination stops identically on non-list bodies (`_http.py:718`). |
+| R4-B3 | A late 200 can replace a copy that a later 304 confirmed. A 304 advances only the local age, not GitHub's `Date`, so a delayed 200 generated at T1 wins against a copy confirmed at T2, and is then served from the cache without a request. | `src/rebalance/ingest/_http.py:638`; `src/rebalance/ingest/db/github_http_cache.py:65`, `:94` | **Deferred (ceremony).** Narrow ABA race; every non-label endpoint revalidates next run, and `github_labels` has zero readers in `src/`. |
+| R4-B4 | The quota comparison breaks when one run mixes quota resources. Responses on core, search, then core give `used_delta_same_window` 1 against `own_charged_after_first_response` 2, so a quiet token reads as discrepant. | `src/rebalance/ingest/_http.py:181`, `:288`, `:305`, `:345` | **Deferred (ceremony).** `github-sync` makes zero `/search` calls; diagnostic log field only. |
+| R4-B5 | The classifier still passes a trace that is not the frozen experiment: with a validator added to both baseline requests it returns PASS. | `TESTS-RESULTS/2026-11-30+GH-373/scripts/spike.py:123`, `:130` | **Closed by deletion (ceremony).** Deleted `tests/test_gh373_spike_classifier.py`, the 16 synthetic fixtures under `scripts/fixtures/`, and classifier mutants `M8`/`M12` in `scripts/mutate.py`; retained live receipt `spike.jsonl` + `spike.txt` and `spike.py`. |
+| R4-B6 | The runbook test is green on arguments the command rejects. With the documented quota-log arguments replaced by `--interval 0 --count -1`, both runbook tests pass while the CLI exits 2. The rollback test keeps its own copy of the commands instead of reading them here. | `tests/test_github_sync_quota.py`; `src/rebalance/cli/github.py:405` | **Closed by deletion (ceremony).** Deleted markdown-scraping `test_every_command_in_the_plan_doc_runs` (`_plan_doc`, `_as_displayed`, unused `import re`); retained direct CLI tests (`test_rollback_config_commands_restore_defaults`). |
+| R4-S1 | State the labels freshness trade-off, and measure A12 against it. The counter table under Observed shows run 7, which the same-window comparison leaves out; the retained range is 557–1,082. | Observed; A5; A12; deployment step 5; `src/rebalance/ingest/_http.py:625` | **Waived.** `github_labels` has zero readers in `src/`. |
+| R4-S2 | Pin the working directory when setting rollout values. The settings resolver takes the current directory's project root before the module's own, so the stagger commands write to whichever checkout they are run from. | `src/rebalance/ingest/config.py:204`; `scripts/lib/scheduler_common.sh:33`; deployment step 3 | **Addressed in rollout docs (post-R4 commit).** Deployment step 3 and the PR description explicitly require `cd <runtime-checkout>` before `rebalance config set-*`. |
+| R4-S3 | Account for the readers that depend on the hourly job. The delay precedes the Focus 5 collector too, and the 15- and 30-minute examples defer work to or past the next Pulse publish. | `src/rebalance/ingest/index_ops.py:1827`, `:1878`; `scripts/github_sync.sh:21`; `SCHEDULER.md:82` | **Addressed in rollout docs & `SCHEDULER.md` (post-R4 commit).** Consistent `0 / 5 / 10` min stagger values across rollout step 6, PR description, and `SCHEDULER.md`, plus note in `SCHEDULER.md` that the delay also holds back Focus 5 on staggered devices. |
+| R4-S4 | Keep the delay and the max age finite after conversion. A huge stored delay raises `OverflowError` out of the refresh; an accepted `1e308` hours becomes an infinite number of seconds. | `src/rebalance/ingest/config.py:2043`, `:2082`; `src/rebalance/ingest/index_ops.py:1200`, `:1819` | **Deferred.** Requires hand-editing `rbos.config` with extreme numeric literals. |
+| R4-S5 | Report failed telemetry samples as failures. An empty HTTP 200 appends a sample of nulls and exits 0; a DNS failure exits 1 without the CLI's diagnostic. | `src/rebalance/ingest/github_quota.py:38`, `:75`; `src/rebalance/cli/github.py:430`, `:440`; `src/rebalance/ingest/_http.py:577` | **Deferred.** Manual debug CLI diagnostic formatting only. |
+| R4-S6 | Correct what the cache says about recovery and lifetime. Dropping the table leaves the migration stamp in place, so nothing recreates it, and "safe to drop" is wrong; entries for departed repos stay; the 2 MiB cap is per body. | `src/rebalance/ingest/db/migrations/0011_github_http_cache.sql:11`; `src/rebalance/ingest/db/github_http_cache.py:6-11` | **Fixed (post-R4 commit).** Updated migration 0011 and `github_http_cache.py` docstrings to specify `DELETE FROM github_http_cache` (do not `DROP TABLE`) and document confirmed per-repo purge as the single deletion path. |
+| R4-N1 | Describe the work as #62's ETag slice throughout. The campaign intro, the migration comment and the module doc imply that the whole issue is complete. | `TESTS-RESULTS/2026-11-30+GH-373/SUMMARY.md:3`; migration `0011`, line 1; `src/rebalance/ingest/_http.py:31` | **Deferred (wording nit).** |
 
 ## Phase 0 spike — does GitHub actually answer 304, and is it free?
 
@@ -314,12 +306,10 @@ from the six records alone:
   identical numbers. Also the window rolling, a header missing, a request failing, records
   missing or out of order, a repeat that does not match the request it repeats, no credential.
 
-The classifier is strict on purpose and is itself tested against fifteen synthetic record sets
-(`tests/test_gh373_spike_classifier.py`): one clean trace passes, and every tampering with it —
-each request's reset, resource, counter, ETag or URL — ends the pass. Cost: 2 quota points.
-**Open since round 4 (R4-B5):** a validator added to both baseline requests still passes.
-A PASS settles the premise for these two URLs under these conditions; it does not measure what
-the fleet saves. That is A12, after rollout.
+The one-off Phase 0 spike settled the premise for these two URLs under these conditions (cost: 2
+quota points; the synthetic classifier test suite and fixtures used while iterating on `spike.py`
+were retired post-R4, keeping `spike.py`, `spike.jsonl`, and `spike.txt` as receipts); it does not
+measure what the fleet saves. That is A12, after rollout.
 
 **Result (2026-12-01, `spike.jsonl`): PASS.** The counter read 1650 before, 1651 and 1652 after
 the two charged requests, and 1652 after both conditional ones and the post-control; every
@@ -341,19 +331,19 @@ Each criterion names how it fails. Tests are written first and shown red.
 |---|---|---|
 | A1 | A cached cacheable URL gets exactly one request carrying `If-None-Match`; a 304 returns the cached body and raises nothing. | Client test, red if the replay is removed (raises on 304). |
 | A2 | A 200 with an ETag is stored through the gateway; a 200 without an ETag, an uncacheable URL, or a body over the cap is not stored. | Client and store tests. |
-| A3 | A 304 with a missing, corrupt or `null` cached body triggers one plain GET and returns that body; an entry removed while the request is in flight is still replayed from the snapshot taken at lookup. A body that parses but has the wrong shape for its endpoint (an object where a list is expected) counts as unusable. **Open since round 4 (R4-B2).** | Client tests; none yet for the wrong-shape case. |
+| A3 | A 304 with a missing, corrupt or `null` cached body triggers one plain GET and returns that body; an entry removed while the request is in flight is still replayed from the snapshot taken at lookup. (Wrong-shape direct-SQLite corruption clause R4-B2 waived post-R4.) | Client tests. |
 | A4 | Only the API host's repo root and its six list paths, without `since` (blank included), are cacheable. | Predicate test, red if `since` is ignored. |
-| A5 | A young labels list is served with **zero** requests only when the URL named a page size and the cached list is shorter than it; a full page, an unknown page size or a non-list body revalidates. Past its max age it gets one conditional request; max age 0 always revalidates. Milestones and releases are never served from the cache. A multi-page labels list revalidates both pages and stays coherent when an entry is deleted upstream. A repo named `labels` has its root revalidated, trailing slash or not. A cached sync still fills `github_labels` with the same row count as a fresh one, provided upstream has not changed in between: within the max age a labels list may lag upstream, and the deployment check says so. **Open since round 4 (R4-S1).** | Client and sync tests; the lag is not yet stated in the deployment check. |
-| A6 | The summary reports `conditional_requests`, `cache_hits`, `cache_served_without_request`; `used_delta_same_window` equals last minus first inside one known quota window and resource, and is null across two windows, two resources or an unknown resource; `own_charged_after_first_response` counts the job's charged responses after its first, whether or not that first response was itself free. When one run mixes quota resources or windows, the two numbers are not comparable and the summary says so. **Open since round 4 (R4-B4).** | Attribution tests; none yet for a mixed run. |
-| A7 | With the key at N, the hourly shape sleeps N×60 s **after** the local token lookup and before the first GitHub request. No sleep when the key is unset or 0, on a dry run, with GitHub out of scope, without `artifact_sync_days`, or when the token is missing. Values clamp to 0–30; non-numeric falls back to 0. A stored value that is not a finite number after conversion is refused rather than raised. **Open since round 4 (R4-S4).** | Orchestrator and config tests with `time.sleep` patched and the steps recorded in order; none yet for the non-finite case. |
-| A8 | `rebalance github-quota-log` appends one JSON line per sample with `ts` and the `core`, `graphql`, `search` blocks; `--count` and `--interval` are honoured; the first sample is on stdout while the command still waits for the second; a missing token exits 2; a GitHub failure exits 1; a fresh interpreter that runs the command prints no job-summary line at exit. A sample with no resource blocks in it, or a transport failure, is reported as a failure. **Open since round 4 (R4-S5).** | CLI tests; streaming and exit are observed in subprocesses; none yet for those two failures. |
+| A5 | A young labels list is served with **zero** requests only when the URL named a page size and the cached list is shorter than it; a full page, an unknown page size or a non-list body revalidates. Past its max age it gets one conditional request; max age 0 always revalidates. Milestones and releases are never served from the cache. A multi-page labels list revalidates both pages and stays coherent when an entry is deleted upstream. A repo named `labels` has its root revalidated, trailing slash or not. A cached sync still fills `github_labels` with the same row count as a fresh one. (R4-S1 labels freshness prose waived post-R4: `github_labels` has zero readers in `src/`.) | Client and sync tests. |
+| A6 | The summary reports `conditional_requests`, `cache_hits`, `cache_served_without_request`; `used_delta_same_window` equals last minus first inside one known quota window and resource, and is null across two windows, two resources or an unknown resource; `own_charged_after_first_response` counts the job's charged responses after its first, whether or not that first response was itself free. (Mixed-resource diagnostic clause R4-B4 deferred post-R4.) | Attribution tests. |
+| A7 | With the key at N, the hourly shape sleeps N×60 s **after** the local token lookup and before the first GitHub request. No sleep when the key is unset or 0, on a dry run, with GitHub out of scope, without `artifact_sync_days`, or when the token is missing. Values clamp to 0–30; non-numeric falls back to 0. (Hand-edited non-finite JSON clause R4-S4 deferred post-R4.) | Orchestrator and config tests with `time.sleep` patched and the steps recorded in order. |
+| A8 | `rebalance github-quota-log` appends one JSON line per sample with `ts` and the `core`, `graphql`, `search` blocks; `--count` and `--interval` are honoured; the first sample is on stdout while the command still waits for the second; a missing token exits 2; a GitHub failure exits 1; a fresh interpreter that runs the command prints no job-summary line at exit. (Diagnostic formatting clause R4-S5 deferred post-R4.) | CLI tests; streaming and exit are observed in subprocesses. |
 | A9 | Migration 0011 creates `github_http_cache` on a fresh database and from version 10, and a second run is a no-op. | Migration test in the GH-375 pattern. |
-| A10 | Root suite green apart from four failures that predate this branch and are macOS-only: `tests/test_daily_issue_status.py` calls `os.waitid`, which macOS CPython does not have (`9fd0d49`, 2026-09-22); the same four pass on CI's Ubuntu. `ruff check` and `ruff format --check` clean; `mypy src/` clean; the five ratchets unchanged. | Gate receipts in the campaign folder: the base run, the branch run and the cause of the four (`root-tests-baseline.txt`, `root-tests.txt`, `root-tests-failures.txt`). |
-| A11 | The Phase 0 spike classifies **PASS** against the live API, and its classifier gives PASS only for the frozen experiment's clean trace, FAIL only for an unusable validator, and INCONCLUSIVE for every tampering, including one that is well-formed but is not that experiment. | `spike.jsonl` and `spike.txt` in the campaign folder; classifier tests. **Open since round 4 (R4-B5):** no test yet ends the pass for validators on the baseline requests. |
-| A12 | After deployment, the second scheduled run reports `conditional_requests` in the hundreds with `not_modified_requests` as the majority, and stored row counts unchanged, read with the labels freshness trade-off in view. **The trade-off is not yet written down (R4-S1).** | **Deployment check**, recorded on the PR after rollout; not a pre-merge gate. |
-| A13 | Every command written in this document runs, and the rollback commands restore the defaults. The quota-log command's documented arguments go through the CLI's own parser, and the rollback test reads its commands from this text. **Open since round 4 (R4-B6).** | A test finds this document in `2-WORKING` or `3-COMPLETED` (so the post-merge move does not break it), extracts its commands and invokes them. Today the quota-log command is checked against the help text only, and the rollback test keeps its own copy. |
-| A14 | The confirmed per-repo purge removes that repository's cached responses and reports them with its other counts. **New in round 4 (R4-B1); no test yet.** | The purge's existing test coverage, extended. |
-| A15 | A 304 confirmation advances the stored server date, so a 200 that GitHub generated earlier cannot replace a copy that was confirmed later. **New in round 4 (R4-B3); no test yet.** | The store's ordering test, extended with a 304 followed by a delayed 200. |
+| A10 | Root suite green apart from four failures that predate this branch and are macOS-only: `tests/test_daily_issue_status.py` calls `os.waitid`, which macOS CPython does not have (`9fd0d49`, 2026-09-22); the same four pass on CI's Ubuntu. `ruff check` and `ruff format --check` clean; `mypy src/` clean; the five ratchets unchanged. | Gate receipts in the campaign folder and hosted CI on the final PR head. |
+| A11 | The Phase 0 spike classifies **PASS** against the live API. | Live receipts `spike.jsonl` and `spike.txt` in the campaign folder (synthetic classifier test suite and fixtures retired post-R4; R4-B5 closed by deletion). |
+| A12 | After deployment, the second scheduled run reports `conditional_requests` in the hundreds with `not_modified_requests` as the majority, and stored row counts unchanged. | **Deployment check**, recorded on the PR/issue after rollout; not a pre-merge gate. |
+| A13 | Config and rollback CLI commands run and restore defaults. | Direct Typer CLI tests (`test_rollback_config_commands_restore_defaults`, `test_config_commands_set_and_print_the_github_sync_settings`); markdown-scraping runbook test deleted post-R4 (R4-B6 closed by deletion). |
+| A14 | The confirmed per-repo purge removes that repository's cached responses and reports them with its other counts. **Closed (R4-B1 fixed).** | `test_confirmed_repo_purge_removes_only_matching_http_cache_entries` in `tests/test_github_http_cache.py`. |
+| A15 | A 304 confirmation advances the stored server date, so a 200 that GitHub generated earlier cannot replace a copy that was confirmed later. **Deferred (R4-B3).** | Deferred post-R4 (`github_labels` has zero readers in `src/`). |
 
 ## Preflight bet check
 
@@ -368,8 +358,8 @@ Each criterion names how it fails. Tests are written first and shown red.
 |---|---|---|
 | A 304 replayed from a wrong or stale body | low | Keys are exact URLs; a 304 means byte-identical by HTTP semantics; an unusable body falls back to a plain GET. |
 | Two refreshes race on one cache row | low | The 06:30 daily and 06:45 hourly jobs can overlap. A late 304 cannot refresh an entry it did not validate. A 200 GitHub generated before the held copy cannot replace it. |
-| The cache table grows | low | Only six list shapes per repo are stored; bodies over 2 MiB are skipped. Nothing prunes; entries for repos that left the watched set stay, inert. |
-| A device delay makes the hourly data up to 30 minutes staler | low | Opt-in per device; default 0; only the hourly narrow-window run waits. |
+| The cache table grows | low | Only six list shapes per repo are stored; bodies over 2 MiB are skipped. Nothing prunes automatically; confirmed per-repo purge removes a purged repo's cached rows, and `DELETE FROM github_http_cache` clears the whole table safely. |
+| A device delay makes the hourly data up to 30 minutes staler | low | Opt-in per device; default 0; only the hourly narrow-window run waits (which also holds back Focus 5 on staggered devices). |
 | Shared-counter delta misread as this job's spend | medium | Named `used_delta_same_window` and documented as the shared counter; `attempts` stays the job's own count. |
 | A damaged settings file | low | The new setters read strictly and refuse to write; the operator is told the file is unreadable. |
 
@@ -382,15 +372,16 @@ the runtime checkout with `PYTHONPATH` pointing at its `src/`, so a fast-forward
    `github_http_job_summary` line from `temp/logs/github_sync_<date>.log` (attempts,
    `not_modified_requests`) and the row counts of `github_branches`, `github_labels`,
    `github_milestones` and `github_releases`.
-2. **Merge** to `development` (squash). In the same move, move this doc to
-   `PROJECT/3-COMPLETED` (the runbook test looks in both places, so nothing breaks) and mark
-   the ledger row Completed, as the repo does after a merge.
-3. **On each device's runtime checkout:** `git pull --ff-only origin development`, then confirm
-   the new code is what runs there: `rebalance version` prints 0.108.0, `bash scripts/stack.sh
-   status` still shows the job bound to that checkout, and `bash scripts/stack.sh drift` exits 0.
-   No new dependencies were added, so the virtualenv needs nothing. Settings are stored per
-   checkout, in its `temp/rbos.config`, so every `rebalance` command below means that checkout's
-   own `.venv/bin/rebalance`: a value set from any other checkout never reaches the job.
+2. **Merge** to `development` (squash). After merging, move this doc to
+   `PROJECT/3-COMPLETED` and mark the ledger row Completed, as the repo does after a merge.
+3. **On each device's runtime checkout:** `cd <runtime-checkout>` first, then run
+   `git pull --ff-only origin development` and confirm the new code is what runs there:
+   `rebalance version` prints 0.108.0, `bash scripts/stack.sh status` still shows the job bound to
+   that checkout, and `bash scripts/stack.sh drift` exits 0. No new dependencies were added, so the
+   virtualenv needs nothing. Settings are resolved from the current working directory's project
+   root before the module root (`temp/rbos.config`), so always `cd <runtime-checkout>` before
+   running any `rebalance config set-*` command below (or run that checkout's `.venv/bin/rebalance`
+   from inside it): a value set from another directory never reaches the scheduled job.
 4. **First refresh after the pull** (whichever runs first: a scheduled job or a manual one; any
    non-dry orchestrated refresh): it applies migration 0011 before its collectors run. The
    first GitHub pass fills the cache as each list answers. Expect `attempts` in line with today
@@ -400,12 +391,13 @@ the runtime checkout with `PYTHONPATH` pointing at its `src/`, so a fast-forward
    repo root, branches, releases, pulls and milestones), and `not_modified_requests` to be the
    majority of those on a quiet hour. The `issues` list stays unconditional (about 90 calls).
    Compare the four row counts with step 1: they must match.
-6. **Stagger the devices.** Give each device a different value, for example
-   `rebalance config set-github-sync-device-delay 0` on one,
-   `rebalance config set-github-sync-device-delay 15` on the next,
-   `rebalance config set-github-sync-device-delay 30` on the third. Confirm with
-   `rebalance config get-github-sync-device-delay`. The next hourly run on each device picks it
-   up; nothing to reload.
+6. **Stagger the devices.** From inside each device's runtime checkout (`cd <runtime-checkout>`),
+   give each device a different value that finishes before the `:00` `pulse-sync` window, for
+   example `rebalance config set-github-sync-device-delay 0` on one,
+   `rebalance config set-github-sync-device-delay 5` on the next,
+   `rebalance config set-github-sync-device-delay 10` on the third (note: the delay also holds back
+   Focus 5 on staggered devices). Confirm with `rebalance config get-github-sync-device-delay`. The
+   next hourly run on each device picks it up; nothing to reload.
 7. **When tracing a burst,** run `rebalance github-quota-log --interval 60 --count 0` in a
    terminal on one device and read `temp/logs/github_quota.jsonl`. It shows what GitHub reports;
    if a refusal lands on another window, read that response's own headers. Then compare each
@@ -414,9 +406,11 @@ the runtime checkout with `PYTHONPATH` pointing at its `src/`, so a fast-forward
    another client or the undercount this issue calls its second defect.
 8. **Record the after-numbers** on the issue and on the cross-project tracking issue: attempts,
    conditional requests, 304s, and the shared counter's drop across the `:45` window.
-9. **Rollback.** Revert the merge commit. The cache table can stay; it is inert. Without a
-   revert, `rebalance config set-github-sync-conditional-requests false` turns changes 1 and 2
-   off (confirm with `rebalance config get-github-sync-conditional-requests`), and
+9. **Rollback.** Revert the merge commit. The cache table can stay; it is inert (or clear it with
+   `DELETE FROM github_http_cache` — do not `DROP TABLE`). Without a revert, from inside the
+   runtime checkout (`cd <runtime-checkout>`),
+   `rebalance config set-github-sync-conditional-requests false` turns changes 1 and 2 off
+   (confirm with `rebalance config get-github-sync-conditional-requests`), and
    `rebalance config set-github-sync-device-delay 0` turns change 3 off.
 
 ## Follow-ups

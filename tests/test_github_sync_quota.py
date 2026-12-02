@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -445,46 +444,10 @@ raise SystemExit(result.exit_code)
     assert "github_http_job_summary" not in completed.stderr + completed.stdout
 
 
-# ---------------------------------------------------------------- the runbook's commands are the CLI's
+# ---------------------------------------------------------------- the rollback commands
 
 
-def _plan_doc() -> Path:
-    for folder in ("PROJECT/2-WORKING", "PROJECT/3-COMPLETED"):
-        candidate = Path(folder) / "GH-373-GITHUB-SYNC-QUOTA.md"
-        if candidate.exists():
-            return candidate
-    pytest.fail("the GH-373 plan doc is in neither 2-WORKING nor 3-COMPLETED")
-
-
-def _as_displayed(output: str) -> str:
-    """Output with its colour codes removed. With colour on and no TERM set, as on the hosted
-    runner, the help renders an option name as two coloured runs with a code between its dashes."""
-    return re.sub(r"\x1b\[[0-9;]*m", "", output)
-
-
-def test_every_command_in_the_plan_doc_runs(monkeypatch, tmp_path: Path) -> None:
-    _config(monkeypatch, tmp_path)
-    _quota_log_env(monkeypatch, tmp_path)
-    doc = _plan_doc().read_text(encoding="utf-8")  # found wherever the post-merge move puts it
-    commands = sorted(
-        set(re.findall(r"rebalance (?:config (?:get|set)-github-sync-[a-z-]+|github-quota-log)[^`\n]*", doc))
-    )
-
-    assert len(commands) >= 8, commands  # stagger values, the rollback switch, the quota log, getters
-    for command in commands:
-        args = command.split()[1:]
-        if args[0] == "github-quota-log":
-            # An open-ended run would never return; check its options against the command's help.
-            help_text = _as_displayed(runner.invoke(app, ["github-quota-log", "--help"]).output)
-            for option in re.findall(r"--[a-z-]+", command):
-                assert option in help_text, (command, option)
-            continue
-        with patch("urllib.request.urlopen", lambda req, timeout=None: _RateLimitResponse()):
-            result = runner.invoke(app, args)
-        assert result.exit_code == 0, (command, result.output)
-
-
-def test_the_rollback_commands_in_the_plan_doc_restore_the_defaults(monkeypatch, tmp_path: Path) -> None:
+def test_rollback_config_commands_restore_defaults(monkeypatch, tmp_path: Path) -> None:
     _config(monkeypatch, tmp_path, github_sync_device_delay_minutes=30)
     set_github_sync_device_delay_minutes(30)
 

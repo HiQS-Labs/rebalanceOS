@@ -23,6 +23,7 @@ from rebalance.lib import time_ops
 from rebalance.ingest.config import get_github_ignored_repos, normalize_github_repo_name
 from rebalance.ingest.db import db_connection, ensure_github_schema, ensure_semantic_schema
 from rebalance.ingest.db import github as gh
+from rebalance.ingest.db import github_http_cache as gh_http_cache
 from rebalance.ingest.db import semantic as sem
 from rebalance.ingest._http import GITHUB_API, GitHubClient, HttpCacheStore
 from rebalance.ingest._job_guard import guarded_embedding
@@ -356,6 +357,7 @@ def purge_github_repo_data(
         row_counts: dict[str, int] = {
             table_name: gh.count_repo_rows(conn, table_name, normalized_repo) for table_name in table_names
         }
+        row_counts["github_http_cache"] = gh_http_cache.count_repo_entries(conn, normalized_repo)
 
         github_doc_ids = gh.github_document_ids(conn, normalized_repo)
         row_counts["github_embeddings"] = gh.count_ids_in(conn, "github_embeddings", "doc_id", github_doc_ids)
@@ -380,6 +382,7 @@ def purge_github_repo_data(
             gh.delete_github_embeddings_for_docs(conn, github_doc_ids)
         for table_name in table_names:
             gh.delete_repo_rows(conn, table_name, normalized_repo)
+        gh_http_cache.delete_repo_entries(conn, normalized_repo)
         conn.commit()
 
     return GitHubRepoPurgeResult(
