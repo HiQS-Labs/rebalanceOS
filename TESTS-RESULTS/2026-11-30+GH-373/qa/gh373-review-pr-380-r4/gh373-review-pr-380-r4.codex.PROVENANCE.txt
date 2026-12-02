@@ -1,0 +1,12 @@
+REVIEWER=codex-cli 0.172.0; model gpt-6.2-sol; reasoning effort medium (the operator's configured default)
+SKILL=review-pr-xyz (a claim-validated ground-truth review; report-only)
+HEAD_REVIEWED=42bd9f28f0f0073c3e1cb3ddf2d30a3b7f9bce17
+BASE=3d697466dbf0520c76146608787c0937e6275c0a
+RAN=2026-12-01T18:59:39Z to 2026-12-01T19:09:30Z, in a disposable full clone
+SANDBOX=workspace-write; no network. The PR metadata, issues #373 and #62, the merged-PR searches and the hosted-run records were supplied as files; one device log was readable, read-only
+COMMAND=codex exec -C <clone> -s workspace-write -o <last-message> "$(cat PROMPT.txt)"
+VERDICT=Changes Requested (draft): 6 blockers, 6 shoulds, 1 nit, 5 passes; the core claim confirmed
+POSTED=https://github.com/HiQS-Labs/rebalanceOS/pull/380#issuecomment-7322325678 (this report file, unchanged, posted by the PR's author)
+COULD_NOT_CHECK=the live spike; the credential check; the account's quota pool; the historical hosted base run 43148926803. None is repeatable without network
+LEDGER=the reviewer's own probe script and outputs, copied here with machine paths replaced by <review-dir>, <home> and pytest-of-<user>. Five large pytest outputs are reduced to their summary blocks (suite-summaries.txt). Nested clones, a copy of the test file at cfc21d5 and temp files were left out
+AUTHOR_REPRODUCTION=2026-12-01, at the same head, in the same disposable clone: probes.py printed the same HEAD lines as probes-head.txt; spike.py --classify spike-initial-validator.jsonl exits 0; with the documented quota-log arguments replaced by --interval 0 --count -1 the two runbook tests pass and the CLI exits 2; purge_github_repo_data lists twelve github_* tables and never github_http_cache. The shoulds and the nit were not reproduced by the author

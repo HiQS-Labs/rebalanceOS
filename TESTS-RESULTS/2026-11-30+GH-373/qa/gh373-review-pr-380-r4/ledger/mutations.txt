@@ -1,0 +1,72 @@
+KILLED  M1 the 304 replay is removed (a 304 falls through to a plain GET)
+        17 failed, 61 passed in 0.88s
+        red: test_a_304_on_slow_metadata_refreshes_its_age
+        red: test_an_entry_evicted_while_the_request_is_in_flight_still_answers_its_304
+        red: test_cache_only_needs_a_known_page_size_and_a_list_body
+        red: test_cache_only_needs_a_page_size_github_will_honour_and_that_is_not_above_its_cap[-5]
+        red: test_cache_only_needs_a_page_size_github_will_honour_and_that_is_not_above_its_cap[0]
+        red: test_cache_only_needs_a_page_size_github_will_honour_and_that_is_not_above_its_cap[1000000]
+        ... and 11 more
+KILLED  M2 every young slow-metadata entry is served from the cache, multi-page or not
+        7 failed, 71 passed in 0.74s
+        red: test_a_multipage_labels_list_is_never_served_from_the_cache
+        red: test_cache_only_needs_a_known_page_size_and_a_list_body
+        red: test_cache_only_needs_a_page_size_github_will_honour_and_that_is_not_above_its_cap[-5]
+        red: test_cache_only_needs_a_page_size_github_will_honour_and_that_is_not_above_its_cap[0]
+        red: test_cache_only_needs_a_page_size_github_will_honour_and_that_is_not_above_its_cap[1000000]
+        red: test_cache_only_needs_a_page_size_github_will_honour_and_that_is_not_above_its_cap[101]
+        ... and 1 more
+KILLED  M3 slow metadata is matched by suffix again (a repo named labels has a stale root)
+        5 failed, 73 passed in 0.74s
+        red: test_slow_metadata_is_exactly_the_labels_list_of_a_repo[https://api.github.com/repos/AcmeOrg/widgets/issues/7/labels-False]
+        red: test_slow_metadata_is_exactly_the_labels_list_of_a_repo[https://api.github.com/repos/acme/labels-False]
+        red: test_slow_metadata_is_exactly_the_labels_list_of_a_repo[https://api.github.com/repos/acme/labels?per_page=100&page=1-False]
+        red: test_slow_metadata_is_exactly_the_labels_list_of_a_repo[https://api.github.com/user/labels-False]
+        red: test_slow_metadata_with_a_trailing_slash[https://api.github.com/repos/acme/labels/?per_page=100&page=1-False]
+KILLED  M4 the hourly refresh no longer waits
+        1 failed, 27 passed in 8.76s
+        red: test_hourly_refresh_waits_after_the_local_token_lookup_and_before_its_first_github_request
+KILLED  M5 the quota sampler's requests join the job summary again
+        1 failed, 27 passed in 8.82s
+        red: test_quota_log_prints_no_job_summary_even_at_process_exit
+KILLED  M6 a setter reads the shared settings file non-strictly again
+        2 failed, 26 passed in 8.96s
+        red: test_each_settings_command_reports_a_damaged_file_cleanly
+        red: test_setters_refuse_to_overwrite_an_unreadable_settings_file
+KILLED  M7 a 304 refreshes any entry for the URL, whatever ETag it validated
+        1 failed, 77 passed in 0.71s
+        red: test_a_late_304_cannot_refresh_an_entry_it_did_not_validate
+KILLED  M8 the strict spike classifier stops checking where the counter ended up
+                    ("request-failed", "the request failed"),
+        red: test_a_charged_304_and_another_clients_requests_produce_the_same_verdict
+        red: test_anything_it_cannot_explain_is_inconclusive_and_says_why[charged-304-cannot
+        red: test_anything_it_cannot_explain_is_inconclusive_and_says_why[concurrent-client-cannot
+        red: test_anything_it_cannot_explain_is_inconclusive_and_says_why[external-before-cannot
+        red: test_editing_any_request_of_the_passing_trace_ends_the_pass[used-999]
+KILLED  M9 the cache store replaces a newer observation with a response GitHub generated earlier
+        1 failed, 77 passed in 0.72s
+        red: test_the_sqlite_store_keeps_the_later_generated_response
+KILLED  M10 every young labels entry is served from the cache again, whatever its page size or body
+        7 failed, 71 passed in 0.81s
+        red: test_a_multipage_labels_list_is_never_served_from_the_cache
+        red: test_cache_only_needs_a_known_page_size_and_a_list_body
+        red: test_cache_only_needs_a_page_size_github_will_honour_and_that_is_not_above_its_cap[-5]
+        red: test_cache_only_needs_a_page_size_github_will_honour_and_that_is_not_above_its_cap[0]
+        red: test_cache_only_needs_a_page_size_github_will_honour_and_that_is_not_above_its_cap[1000000]
+        red: test_cache_only_needs_a_page_size_github_will_honour_and_that_is_not_above_its_cap[101]
+        ... and 1 more
+KILLED  M11 the rollback settings command stops translating the damaged-file error
+        1 failed, 27 passed in 8.96s
+        red: test_each_settings_command_reports_a_damaged_file_cleanly
+KILLED  M12 the spike classifier stops checking that the records are complete and in order
+                    ("request-failed", "the request failed"),
+        red: test_anything_it_cannot_explain_is_inconclusive_and_says_why[reversed-in
+        red: test_anything_it_cannot_explain_is_inconclusive_and_says_why[truncated-in
+        red: test_reordering_or_dropping_records_ends_the_pass
+KILLED  M13 the counter delta subtracts across two quota resources, or an unknown one, again
+        2 failed, 76 passed in 0.88s
+        red: test_the_counter_delta_is_refused_across_two_quota_resources
+        red: test_the_counter_delta_is_unavailable_when_a_resource_header_is_missing
+
+tracked files changed after restoring: none
+13 of 13 mutations killed

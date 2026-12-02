@@ -1,0 +1,28 @@
+F.                                                                       [100%]
+=================================== FAILURES ===================================
+___________________ test_every_command_in_the_plan_doc_runs ____________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x11114fa40>
+tmp_path = PosixPath('<review-dir>/review-pr-380/rebalanceOS/temp/pr-380/reviewer/pytest-of-<user>/pytest-19/test_every_command_in_the_plan0')
+
+    def test_every_command_in_the_plan_doc_runs(monkeypatch, tmp_path: Path) -> None:
+        _config(monkeypatch, tmp_path)
+        _quota_log_env(monkeypatch, tmp_path)
+>       doc = _plan_doc().read_text(encoding="utf-8")  # found wherever the post-merge move puts it
+              ^^^^^^^^^^^
+
+<review-dir>/review-pr-380/rebalanceOS/tests/test_github_sync_quota.py:468: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+    def _plan_doc() -> Path:
+        for folder in ("PROJECT/2-WORKING", "PROJECT/3-COMPLETED"):
+            candidate = Path(folder) / "GH-373-GITHUB-SYNC-QUOTA.md"
+            if candidate.exists():
+                return candidate
+>       pytest.fail("the GH-373 plan doc is in neither 2-WORKING nor 3-COMPLETED")
+E       Failed: the GH-373 plan doc is in neither 2-WORKING nor 3-COMPLETED
+
+<review-dir>/review-pr-380/rebalanceOS/tests/test_github_sync_quota.py:456: Failed
+=========================== short test summary info ============================
+FAILED ../../../../../../../../../../../../..<review-dir>/review-pr-380/rebalanceOS/tests/test_github_sync_quota.py::test_every_command_in_the_plan_doc_runs
+1 failed, 1 passed, 26 deselected in 0.84s

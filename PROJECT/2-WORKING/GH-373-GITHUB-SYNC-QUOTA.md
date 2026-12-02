@@ -34,7 +34,7 @@ related:
 
 | What was just completed | What's next |
 |---|---|
-| All four changes implemented behind red-first tests (135 new cases). Three independent read-only Codex reviews each returned findings; every one was checked against the source, all were real, and all are fixed below. The live Phase 0 spike PASSES. | The PR, as a draft: the revision after round 3 has not been independently re-reviewed, and the relay cap of three rounds is reached. After merge: move to 3-COMPLETED and run the deployment checklist below. |
+| All four changes are implemented behind red-first tests (135 new cases), and hosted CI is green on `42bd9f2`. The findings of review rounds 1–3 are fixed. Round 4, an independent review of `42bd9f2` at the operator's request, returned **Changes Requested**: 6 blockers, 6 shoulds and 1 nit, all open in the round-4 table below. | Fix the round-4 blockers, then its shoulds, each behind a test written red first; clear the open marks in the acceptance table; then one more independent review before this leaves draft. |
 
 ## Table of contents
 
@@ -138,13 +138,18 @@ two arguments through.
   one counts). Per-item paths, `/user` and time-varying URLs are never stored.
 - **Robustness.** Any cache error degrades to a plain request; the sync never fails because of
   its cache. Bodies over 2 MiB are not stored. A 304 refreshes a timestamp only for the ETag it
-  actually validated.
+  actually validated. **Open since round 4:** a body that parses but has the wrong shape is still
+  replayed (R4-B2), and the per-repo purge does not remove cached responses (R4-B1).
 - **Overlapping responses.** The daily and hourly jobs share the database and can answer out of
   turn. Each stored response carries GitHub's own `Date`, and a response GitHub generated
   *earlier* than the one already held does not replace it. Without the max-age serving that
   would not matter much; with it, a late older labels list could otherwise be served for a day.
+  **Open since round 4 (R4-B3):** a 304 does not advance the stored `Date`, so a delayed older
+  200 can still win against a copy that a later 304 confirmed.
 - **No pruning.** Nothing deletes from the cache. It is bounded by the set of repos ever watched,
   and the repository's rule for destructive operations has no exception for cache housekeeping.
+  **Open since round 4 (R4-S6):** the migration's comment calls the table safe to drop. It is
+  not, because the migration stamp stays and nothing recreates the table.
 - **Wiring.** The refresh builds one store per run and hands it to every `sync_github_repo`
   call; the manual artifact sync and the test seam (`api_get_json`) are unchanged.
 - **Summary.** The job summary reports `conditional_requests`, `cache_hits` and
@@ -237,8 +242,47 @@ Round 3 reviewed again and returned FAIL with one blocker and three shoulds, tra
 | Should: the ninth mutation broke the SQL instead of the ordering guard, so that witness proved nothing | Yes: a defect in this campaign's own evidence | **Fixed.** The mutation now removes the whole guard clause with valid SQL; the witness names the ordering test. |
 | Should: the counter formula assumed a charged first response; two missing resource headers compared equal | Yes | **Fixed.** The summary now carries `own_charged_after_first_response`, the exact companion to the delta; a missing resource makes the delta unavailable. |
 
-No fourth round was run. The revision that follows round 3 is verified by its tests and the
-mutation witnesses, not by an independent reviewer.
+Round 4 ran on `42bd9f2` after those three, at the operator's request. An independent Codex
+reviewer executed the `review-pr-xyz` skill (the claims first, then the blast radius, then
+ground-truth tests) in a disposable clone. Transcript, prompt and the reviewer's own probe ledger:
+`TESTS-RESULTS/2026-11-30+GH-373/qa/gh373-review-pr-380-r4/`; on the PR, the report is the comment
+of 2026-12-01 that starts "Code Review Report". Verdict: **Changes Requested**, 6 blockers,
+6 shoulds, 1 nit. The core claim held: the baseline reproduced from the job's own log, 13 of 13
+mutations died when the reviewer re-ran them, all 135 new tests passed, and the change is novel
+on `development`. The reviewer could not repeat the live spike or the credential check (no
+network), and lists that as unverified.
+
+**Every finding below is open; none is fixed.** Each blocker was reproduced by the author at the
+same head before it was written down here. The shoulds and the nit were not.
+
+| ID | Finding | Where | Reproduced by the author |
+|---|---|---|---|
+| R4-B1 | The confirmed per-repo purge keeps that repo's cached response bodies. It counts and deletes twelve `github_*` tables and never `github_http_cache`, so raw pull-request and release bodies outlive a successful purge. | `src/rebalance/ingest/github_knowledge.py:337`, `:356`, `:381`; `src/rebalance/cli/config_cmds.py:56`, `:103` | By reading: the purge never names the cache table |
+| R4-B2 | A cached body with the wrong shape replays after a 304. Valid JSON `{}` stored for a labels URL was served, pagination read it as the end of the list, and the stored labels went from two to none. | `src/rebalance/ingest/_http.py:164`, `:639`, `:718`; `src/rebalance/ingest/github_knowledge.py:562`, `:596` | `ledger/probes-head.txt` |
+| R4-B3 | A late 200 can replace a copy that a later 304 confirmed. A 304 advances only the local age, not GitHub's `Date`, so a delayed 200 generated at T1 wins against a copy confirmed at T2, and is then served from the cache without a request. | `src/rebalance/ingest/_http.py:638`; `src/rebalance/ingest/db/github_http_cache.py:65`, `:94` | `ledger/probes-head.txt` |
+| R4-B4 | The quota comparison breaks when one run mixes quota resources. Responses on core, search, then core give `used_delta_same_window` 1 against `own_charged_after_first_response` 2, so a quiet token reads as discrepant. | `src/rebalance/ingest/_http.py:181`, `:288`, `:305`, `:345` | `ledger/probes-head.txt` |
+| R4-B5 | The classifier still passes a trace that is not the frozen experiment: with a validator added to both baseline requests it returns PASS. | `TESTS-RESULTS/2026-11-30+GH-373/scripts/spike.py:123`, `:130` | `ledger/spike-initial-validator.jsonl`: exit 0 |
+| R4-B6 | The runbook test is green on arguments the command rejects. With the documented quota-log arguments replaced by `--interval 0 --count -1`, both runbook tests pass while the CLI exits 2. The rollback test keeps its own copy of the commands instead of reading them here. | `tests/test_github_sync_quota.py:469`, `:478`, `:487`; `src/rebalance/cli/github.py:405` | `ledger/doc-probe-invalid.txt` |
+| R4-S1 | State the labels freshness trade-off, and measure A12 against it. The counter table under Observed shows run 7, which the same-window comparison leaves out; the retained range is 557–1,082. | Observed; A5; A12; deployment step 5; `src/rebalance/ingest/_http.py:625` | Not reproduced |
+| R4-S2 | Pin the working directory when setting rollout values. The settings resolver takes the current directory's project root before the module's own, so the stagger commands write to whichever checkout they are run from. | `src/rebalance/ingest/config.py:204`; `scripts/lib/scheduler_common.sh:33`; deployment step 3 | Not reproduced |
+| R4-S3 | Account for the readers that depend on the hourly job. The delay precedes the Focus 5 collector too, and the 15- and 30-minute examples defer work to or past the next Pulse publish. | `src/rebalance/ingest/index_ops.py:1827`, `:1878`; `scripts/github_sync.sh:21`; `SCHEDULER.md:16`, `:42` | Not reproduced |
+| R4-S4 | Keep the delay and the max age finite after conversion. A huge stored delay raises `OverflowError` out of the refresh; an accepted `1e308` hours becomes an infinite number of seconds. | `src/rebalance/ingest/config.py:2043`, `:2082`; `src/rebalance/ingest/index_ops.py:1200`, `:1819` | Not reproduced |
+| R4-S5 | Report failed telemetry samples as failures. An empty HTTP 200 appends a sample of nulls and exits 0; a DNS failure exits 1 without the CLI's diagnostic. | `src/rebalance/ingest/github_quota.py:38`, `:75`; `src/rebalance/cli/github.py:430`, `:440`; `src/rebalance/ingest/_http.py:577` | Not reproduced |
+| R4-S6 | Correct what the cache says about recovery and lifetime. Dropping the table leaves the migration stamp in place, so nothing recreates it, and "safe to drop" is wrong; entries for departed repos stay; the 2 MiB cap is per body. | `src/rebalance/ingest/db/migrations/0011_github_http_cache.sql:8`; `src/rebalance/ingest/db/migrate.py:73`; `src/rebalance/ingest/_http.py:654`, `:717` | Not reproduced |
+| R4-N1 | Describe the work as #62's ETag slice throughout. The campaign intro, the migration comment and the module doc imply that the whole issue is complete. | `TESTS-RESULTS/2026-11-30+GH-373/SUMMARY.md:3`; migration `0011`, line 1; `src/rebalance/ingest/_http.py:31` | By reading |
+
+For whoever picks this up:
+
+1. Start from the ledger. From the repository root,
+   `PYTHONPATH=src python TESTS-RESULTS/2026-11-30+GH-373/qa/gh373-review-pr-380-r4/ledger/probes.py`
+   prints the lines that show R4-B2, R4-B3 and R4-B4 and the freshness difference behind R4-S1.
+   It builds a scratch database in a temporary directory beside itself and touches nothing else.
+2. Fix the blockers before the shoulds, each behind a test written red first, and turn the
+   right-hand column of each row into the test that pins it.
+3. The acceptance table below marks what this round opened: A3, A5, A6, A7, A8, A11, A12 and A13
+   gained a clause, and A14 and A15 are new.
+4. When a finding is closed, change its row above to say how and in which commit. Do not delete it.
+5. Ask for one more independent review of the new head before this leaves draft.
 
 ## Phase 0 spike — does GitHub actually answer 304, and is it free?
 
@@ -273,6 +317,7 @@ from the six records alone:
 The classifier is strict on purpose and is itself tested against fifteen synthetic record sets
 (`tests/test_gh373_spike_classifier.py`): one clean trace passes, and every tampering with it —
 each request's reset, resource, counter, ETag or URL — ends the pass. Cost: 2 quota points.
+**Open since round 4 (R4-B5):** a validator added to both baseline requests still passes.
 A PASS settles the premise for these two URLs under these conditions; it does not measure what
 the fleet saves. That is A12, after rollout.
 
@@ -296,17 +341,19 @@ Each criterion names how it fails. Tests are written first and shown red.
 |---|---|---|
 | A1 | A cached cacheable URL gets exactly one request carrying `If-None-Match`; a 304 returns the cached body and raises nothing. | Client test, red if the replay is removed (raises on 304). |
 | A2 | A 200 with an ETag is stored through the gateway; a 200 without an ETag, an uncacheable URL, or a body over the cap is not stored. | Client and store tests. |
-| A3 | A 304 with a missing, corrupt or `null` cached body triggers one plain GET and returns that body; an entry removed while the request is in flight is still replayed from the snapshot taken at lookup. | Client tests. |
+| A3 | A 304 with a missing, corrupt or `null` cached body triggers one plain GET and returns that body; an entry removed while the request is in flight is still replayed from the snapshot taken at lookup. A body that parses but has the wrong shape for its endpoint (an object where a list is expected) counts as unusable. **Open since round 4 (R4-B2).** | Client tests; none yet for the wrong-shape case. |
 | A4 | Only the API host's repo root and its six list paths, without `since` (blank included), are cacheable. | Predicate test, red if `since` is ignored. |
-| A5 | A young labels list is served with **zero** requests only when the URL named a page size and the cached list is shorter than it; a full page, an unknown page size or a non-list body revalidates. Past its max age it gets one conditional request; max age 0 always revalidates. Milestones and releases are never served from the cache. A multi-page labels list revalidates both pages and stays coherent when an entry is deleted upstream. A repo named `labels` has its root revalidated, trailing slash or not. A cached sync still fills `github_labels` with the same row count as a fresh one. | Client and sync tests. |
-| A6 | The summary reports `conditional_requests`, `cache_hits`, `cache_served_without_request`; `used_delta_same_window` equals last minus first inside one known quota window and resource, and is null across two windows, two resources or an unknown resource; `own_charged_after_first_response` counts the job's charged responses after its first, whether or not that first response was itself free. | Attribution tests. |
-| A7 | With the key at N, the hourly shape sleeps N×60 s **after** the local token lookup and before the first GitHub request. No sleep when the key is unset or 0, on a dry run, with GitHub out of scope, without `artifact_sync_days`, or when the token is missing. Values clamp to 0–30; non-numeric falls back to 0. | Orchestrator and config tests with `time.sleep` patched and the steps recorded in order. |
-| A8 | `rebalance github-quota-log` appends one JSON line per sample with `ts` and the `core`, `graphql`, `search` blocks; `--count` and `--interval` are honoured; the first sample is on stdout while the command still waits for the second; a missing token exits 2; a GitHub failure exits 1; a fresh interpreter that runs the command prints no job-summary line at exit. | CLI tests; streaming and exit are observed in subprocesses. |
+| A5 | A young labels list is served with **zero** requests only when the URL named a page size and the cached list is shorter than it; a full page, an unknown page size or a non-list body revalidates. Past its max age it gets one conditional request; max age 0 always revalidates. Milestones and releases are never served from the cache. A multi-page labels list revalidates both pages and stays coherent when an entry is deleted upstream. A repo named `labels` has its root revalidated, trailing slash or not. A cached sync still fills `github_labels` with the same row count as a fresh one, provided upstream has not changed in between: within the max age a labels list may lag upstream, and the deployment check says so. **Open since round 4 (R4-S1).** | Client and sync tests; the lag is not yet stated in the deployment check. |
+| A6 | The summary reports `conditional_requests`, `cache_hits`, `cache_served_without_request`; `used_delta_same_window` equals last minus first inside one known quota window and resource, and is null across two windows, two resources or an unknown resource; `own_charged_after_first_response` counts the job's charged responses after its first, whether or not that first response was itself free. When one run mixes quota resources or windows, the two numbers are not comparable and the summary says so. **Open since round 4 (R4-B4).** | Attribution tests; none yet for a mixed run. |
+| A7 | With the key at N, the hourly shape sleeps N×60 s **after** the local token lookup and before the first GitHub request. No sleep when the key is unset or 0, on a dry run, with GitHub out of scope, without `artifact_sync_days`, or when the token is missing. Values clamp to 0–30; non-numeric falls back to 0. A stored value that is not a finite number after conversion is refused rather than raised. **Open since round 4 (R4-S4).** | Orchestrator and config tests with `time.sleep` patched and the steps recorded in order; none yet for the non-finite case. |
+| A8 | `rebalance github-quota-log` appends one JSON line per sample with `ts` and the `core`, `graphql`, `search` blocks; `--count` and `--interval` are honoured; the first sample is on stdout while the command still waits for the second; a missing token exits 2; a GitHub failure exits 1; a fresh interpreter that runs the command prints no job-summary line at exit. A sample with no resource blocks in it, or a transport failure, is reported as a failure. **Open since round 4 (R4-S5).** | CLI tests; streaming and exit are observed in subprocesses; none yet for those two failures. |
 | A9 | Migration 0011 creates `github_http_cache` on a fresh database and from version 10, and a second run is a no-op. | Migration test in the GH-375 pattern. |
 | A10 | Root suite green apart from four failures that predate this branch and are macOS-only: `tests/test_daily_issue_status.py` calls `os.waitid`, which macOS CPython does not have (`9fd0d49`, 2026-09-22); the same four pass on CI's Ubuntu. `ruff check` and `ruff format --check` clean; `mypy src/` clean; the five ratchets unchanged. | Gate receipts in the campaign folder: the base run, the branch run and the cause of the four (`root-tests-baseline.txt`, `root-tests.txt`, `root-tests-failures.txt`). |
-| A11 | The Phase 0 spike classifies **PASS** against the live API, and its classifier gives PASS only for the frozen experiment's clean trace, FAIL only for an unusable validator, and INCONCLUSIVE for every tampering, including one that is well-formed but is not that experiment. | `spike.jsonl` and `spike.txt` in the campaign folder; classifier tests. |
-| A12 | After deployment, the second scheduled run reports `conditional_requests` in the hundreds with `not_modified_requests` as the majority, and stored row counts unchanged. | **Deployment check**, recorded on the PR after rollout; not a pre-merge gate. |
-| A13 | Every command written in this document runs, and the rollback commands restore the defaults. | A test finds this document in `2-WORKING` or `3-COMPLETED` (so the post-merge move does not break it), extracts its commands and invokes them. |
+| A11 | The Phase 0 spike classifies **PASS** against the live API, and its classifier gives PASS only for the frozen experiment's clean trace, FAIL only for an unusable validator, and INCONCLUSIVE for every tampering, including one that is well-formed but is not that experiment. | `spike.jsonl` and `spike.txt` in the campaign folder; classifier tests. **Open since round 4 (R4-B5):** no test yet ends the pass for validators on the baseline requests. |
+| A12 | After deployment, the second scheduled run reports `conditional_requests` in the hundreds with `not_modified_requests` as the majority, and stored row counts unchanged, read with the labels freshness trade-off in view. **The trade-off is not yet written down (R4-S1).** | **Deployment check**, recorded on the PR after rollout; not a pre-merge gate. |
+| A13 | Every command written in this document runs, and the rollback commands restore the defaults. The quota-log command's documented arguments go through the CLI's own parser, and the rollback test reads its commands from this text. **Open since round 4 (R4-B6).** | A test finds this document in `2-WORKING` or `3-COMPLETED` (so the post-merge move does not break it), extracts its commands and invokes them. Today the quota-log command is checked against the help text only, and the rollback test keeps its own copy. |
+| A14 | The confirmed per-repo purge removes that repository's cached responses and reports them with its other counts. **New in round 4 (R4-B1); no test yet.** | The purge's existing test coverage, extended. |
+| A15 | A 304 confirmation advances the stored server date, so a 200 that GitHub generated earlier cannot replace a copy that was confirmed later. **New in round 4 (R4-B3); no test yet.** | The store's ordering test, extended with a 304 followed by a delayed 200. |
 
 ## Preflight bet check
 
