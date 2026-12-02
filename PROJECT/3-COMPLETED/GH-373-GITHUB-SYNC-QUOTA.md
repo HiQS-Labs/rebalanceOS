@@ -2,9 +2,9 @@
 gh_issue: 373
 source: https://github.com/HiQS-Labs/rebalanceOS/issues/373
 title: "GH-373 github-sync exhausts the hourly limit: a fixed per-repo sweep with zero conditional requests"
-status: in-progress
+status: "Completed — merged in PR #380 (3f7ff37)"
 created: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-02
 owner: noel
 doc_type: bugfix
 goal: >
@@ -34,7 +34,7 @@ related:
 
 | What was just completed | What's next |
 |---|---|
-| All four changes are implemented behind red-first tests (106 cases after trimming ceremony tests), and hosted CI was green on `42bd9f2`. After Round 4 (`Changes Requested`), an operator sanity-check + ponytail triage (confirmed via a 2-round Claude Fable 5.2 relay) fixed **R4-B1** (per-repo purge includes `github_http_cache`) and **R4-S6** (`DELETE` not `DROP`), addressed **R4-S2** (`cd <runtime-checkout>`) and **R4-S3** (`0 / 5 / 10` stagger + Focus 5 note in `SCHEDULER.md`), closed **R4-B5** and **R4-B6** by deleting the ceremony tests/fixtures, and waived/deferred the remaining non-load-bearing Round 4 items and Round 5. | Verify hosted CI green on the final head, un-draft and squash-merge PR #380 to `development`, then run **A12** rollout and measurement on the 3 Macs. |
+| Merged in PR [#380](https://github.com/HiQS-Labs/rebalanceOS/pull/380) as `3f7ff37` (all 10 CI jobs green on `58eab31`, `Proof` skipped). Post-Round 4 sanity-check + ponytail pass fixed **R4-B1** (per-repo purge includes `github_http_cache`) and **R4-S6** (`DELETE` not `DROP`), addressed **R4-S2** (`cd <runtime-checkout>`) and **R4-S3** (`0 / 5 / 10` stagger + Focus 5 note in `SCHEDULER.md`), closed **R4-B5** and **R4-B6** by deleting ceremony tests/fixtures, and waived/deferred remaining Round 4 items and Round 5. | Run **A12** rollout and measurement on the 3 Macs (`git pull --ff-only origin development`, `0 / 5 / 10` stagger from inside each runtime checkout, and record after-numbers on #373). |
 
 ## Table of contents
 
