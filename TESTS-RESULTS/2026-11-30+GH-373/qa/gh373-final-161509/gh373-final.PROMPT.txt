@@ -1,0 +1,106 @@
+---
+Goal: Independent review of GH-373 — plan, Phase 0 protocol, and the implemented diff
+Date: 2026-11-30
+Reviewer: codex (read-only, advisory)
+Operational Envelope: Local single-operator CLI harness (macOS launchd jobs on a few devices) with one shared GitHub token. Tests and machinery must be commensurate with scope; the repository's own stated rules (AGENTS.md, ROUTER.md, SCHEDULER.md, SOP.md) govern.
+---
+
+# Context
+
+You are reviewing one branch of THIS repository: `feat/rebalanceOS-gh373-github-sync-quota-2026-11-30`,
+against `origin/development` (merge base `3d69746`). See the whole change with:
+
+    git diff --stat 3d69746..HEAD
+    git log --oneline 3d69746..HEAD
+
+Read first, in full:
+
+- `PROJECT/2-WORKING/GH-373-GITHUB-SYNC-QUOTA.md` — the plan: prior art, observed baseline, the four changes, the frozen Phase 0 protocol, falsifiable acceptance A1–A12, risks, deployment checklist.
+- `AGENTS.md` (behavioral rules; GH-241 no new scripts/plists; centralization; single writer per table), `SCHEDULER.md`, `TESTS-RESULTS/README.md`, and `SOP.md` lines 1–135 (measurement campaigns).
+
+Then the change itself:
+
+- `src/rebalance/ingest/_http.py` — conditional requests in `GitHubClient` (`is_conditional_cacheable`, `is_slow_metadata`, `HttpCacheStore`, `_get_json_cached`, `_json_or_raise`, `_cache_call`, `_used_delta_same_window`, `record_requests`, `_request` now returning the raw body on success).
+- `src/rebalance/ingest/db/github_http_cache.py` and `src/rebalance/ingest/db/migrations/0011_github_http_cache.sql` — the store.
+- `src/rebalance/ingest/github_knowledge.py` — `sync_github_repo` gains `etag_cache` and `slow_metadata_max_age_seconds`.
+- `src/rebalance/ingest/index_ops.py` — `github_device_delay_seconds`, the wait in `refresh_index`, and the cache wiring in `_refresh_github` (one store per run, pruning after the repo loop).
+- `src/rebalance/ingest/config.py` — three settings at the end of the file.
+- `src/rebalance/ingest/github_quota.py`, `src/rebalance/cli/github.py` (`github-quota-log`), `src/rebalance/cli/config_cmds.py` (six settings commands).
+- Tests: `tests/test_github_http_cache.py`, `tests/test_github_sync_quota.py` (both written red-first; `temp/red-first.txt` is gitignored and not visible to you).
+- Docs: `SCHEDULER.md`, `ARCHITECTURE.md`, `README.md`, `AGENTS.md`, `CHANGELOG.md`.
+
+What this is trying to achieve, in one paragraph: the hourly GitHub job makes 637–705 requests per run
+over 88 repos with zero 304s, on a quota several devices share. The change makes the per-repo list
+calls conditional (store the ETag, replay the stored body on a 304), serves labels and milestones from
+the cache for a day, lets a device delay the hourly run's start, and adds a quota timeline command —
+without changing what the `github_*` tables hold.
+
+Non-goals (do not ask for them): the issues list's `since=` query staying uncacheable; #62's activity
+tiering and low-quota pause; any new LaunchAgent, script under `scripts/` or `utils/`, or new
+dependency; any change to credentials or accounts.
+
+# Questions
+
+Answer each one. Cite `file:line` for every claim. Where you ask for a behaviour change, give
+`Observed input:` (a concrete failing input, or a `fileA:line` vs `fileB:line` contradiction),
+`Affected scope:` and `Falsifier:` lines; a request without them will be declined as an unproven
+generalisation. You may run narrow, non-mutating probes (`python -c`, reading files) but not the
+test suites; a claim only measurable by a suite run is `[Unverified — needs clone run]`.
+
+1. **Can a 304 ever surface to a caller, or can a wrong body ever be replayed?** Trace `_get_json_cached`
+   end to end: the entry lookup, the conditional request, both fallback paths, the store after a 200.
+   Consider: an entry whose body cannot be parsed; a 304 for an entry that vanished between lookup and
+   response; two different URLs that normalise to the same cache key; a response that is valid JSON `null`.
+2. **Is the cacheable predicate exactly right?** `is_conditional_cacheable`: which real request URLs on
+   the `refresh_index(scope=["github"])` path qualify, which do not, and is there any URL whose bytes
+   change between runs yet still qualifies (which would make the stored ETag useless or, worse, stale)?
+3. **Is replaying a stored body equivalent to re-fetching it** for every consumer of the repo root and
+   the branches, labels, milestones, releases and pulls lists? Name any field the sync reads that is
+   derived from the live response rather than the body.
+4. **Max-age serving of labels and milestones (default 24 h).** Find every reader of `github_labels`
+   and `github_milestones` (start at `src/rebalance/ingest/db/queries.py`, `github_readiness.py`,
+   `pulse.py`, `semantic_index.py`, `web.py`, `utils/`, `HiQS/`). Is any of them harmed by data that is
+   up to a day old? Is the timestamp refresh on a 304 correct, so an endpoint cannot stay stale forever?
+5. **The device delay.** It gates on `artifact_sync_days is not None`. Find every caller of
+   `refresh_index` that passes `artifact_sync_days` (CLI, MCP, dashboard, wrappers). Does any caller
+   other than the hourly job pass it, and so start waiting unexpectedly? Is placing the sleep before the
+   token lookup correct with respect to the job guard's 7200 s wall clock and the 06:30 daily-sync overlap?
+6. **The store.** One short-lived connection per call through `db_connection` (which loads sqlite-vec
+   each time): is the cost acceptable for ~700 requests per run, and does opening and closing
+   connections during a repo's fetch phase risk anything around GH-171's "no write transaction across a
+   network request" boundary? Is migration 0011 correct and idempotent? Is the prune sound?
+7. **Wider effects of the smaller changes.** `_request` now returns the raw body on success (4th tuple
+   element) — is any existing caller affected? `record_requests=False` leaves the client with an
+   unregistered, non-emitting attribution — is anything lost that a caller relied on? Do the new summary
+   fields (`conditional_requests`, `cache_hits`, `cache_served_without_request`,
+   `rate_limit_headers.used_delta_same_window`) mean what their names and comments say?
+8. **The Phase 0 protocol** (plan doc, section "Phase 0 spike"). GH-59 reopened #62's premise and asked
+   for it to be "re-measured against response headers on real requests". Is the frozen protocol sufficient
+   to settle that premise, and is its pass condition right? What is missing, if anything? Note it has
+   NOT been run yet; it will be run after your review.
+9. **Falsifiability.** For A1–A9 in the plan's acceptance table, does at least one test fail if the
+   behaviour it names is removed? Name any criterion that is decorative or that the named test does not
+   actually exercise. A8 also claims "no job-summary line is printed" — is that pinned?
+10. **The deployment checklist** (plan doc, last section). The change must actually take effect on each
+    device after a fast-forward pull with no launchd reload. Is anything missing, wrong, or ordered
+    wrongly? In particular: when does migration 0011 run, when does the cache first fill, and when do
+    the savings start?
+11. **Rules and scope.** Any violation of `AGENTS.md` / `ROUTER.md` (GH-241, centralization through
+    `rebalance.lib`, single writer per table, one pipeline, no `Path.home()` or `parents[N]` walks)?
+    Anything over-engineered for a local single-operator tool — a layer, flag or defensive branch that
+    should be deleted? Anything under-engineered for the risk?
+
+# Output
+
+Write findings in four categories, each item with `file:line`:
+
+- `[Blocker]` — must be fixed before merge (correctness, data loss, a rule violated).
+- `[Should]` — strongly recommended.
+- `[Nit]` — optional.
+- `[Pass]` — what you verified firsthand, and how.
+
+Then answer each of questions 1–11 in one short paragraph. End with exactly one line:
+
+    VERDICT: PASS
+
+or `VERDICT: FAIL` or `VERDICT: PARKED`. PASS means no `[Blocker]` stands.

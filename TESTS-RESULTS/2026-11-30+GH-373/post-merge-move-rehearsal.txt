@@ -1,0 +1,30 @@
+START 2026-12-01T01:16:04Z HEAD=196fc3b (+ uncommitted: four wording corrections in the plan doc, and the campaign files being added)
+# Rehearsal of deployment-checklist step 2: the plan doc as it will sit after the post-merge move.
+# The working copy is moved for each part and moved back afterwards; the copy taken before the
+# moves is compared with it at the end. The checkout path is shown as <clone>.
+
+## A. doc moved to PROJECT/3-COMPLETED (the state after the post-merge move): must pass
+2-WORKING copy present: no; 3-COMPLETED copy present: yes
+$ pytest tests/test_github_sync_quota.py -q   (28 tests, including test_every_command_in_the_plan_doc_runs)
+............................                                             [100%]
+28 passed in 7.37s
+rc=0
+$ pytest tests/test_github_sync_quota.py -k plan_doc -q
+..                                                                       [100%]
+2 passed, 26 deselected in 0.45s
+rc=0
+$ python scripts/check_doc_links.py
+checked 535 relative markdown links under <clone>
+no broken links, no machine-local paths
+rc=0
+
+## B. doc in neither place: the runbook test must go red, not skip
+2-WORKING copy present: no; 3-COMPLETED copy present: no
+$ pytest tests/test_github_sync_quota.py -k plan_doc -q
+1 failed, 1 passed, 26 deselected in 0.37s
+rc=1 (non-zero expected)
+
+## restored
+2-WORKING copy present: yes; 3-COMPLETED copy present: no
+the plan doc is byte-identical to the copy taken before the moves
+END 2026-12-01T01:16:13Z

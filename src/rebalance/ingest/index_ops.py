@@ -1151,13 +1151,18 @@ def _refresh_github(
         sync_pushed_repos,
         upsert_github_activity,
     )
-    from rebalance.ingest.config import get_github_ignored_repos
+    from rebalance.ingest.config import (
+        get_github_ignored_repos,
+        get_github_sync_conditional_requests_enabled,
+        get_github_sync_metadata_max_age_hours,
+    )
     from rebalance.ingest.github_knowledge import sync_github_repo
     from rebalance.ingest.github_direct_commits import (
         capture_direct_commits,
         sync_direct_commit_documents,
     )
     from rebalance.ingest.github_commit_backfill import backfill_repos
+    from rebalance.ingest.db.github_http_cache import GithubHttpCache
 
     # Auto-discovery: fetch /user/repos?sort=pushed and upsert into
     # github_pushed_repos BEFORE resolving target repos, so newly-pushed
@@ -1185,6 +1190,15 @@ def _refresh_github(
         logger.warning("Commit backfill encountered error, proceeding to authoritative metadata sync: %s", exc)
         backfill_results = []
 
+    # GH-373: the per-repo list calls are a fixed per-repo sweep that repeated in full on
+    # every refresh (637-705 requests over 88 repos, zero 304s). One cache per run turns
+    # them into conditional requests, and a young single-page labels list is served without
+    # a request at all. A cache problem must never fail the refresh: the client degrades
+    # to a plain request on any cache error. Nothing prunes the table: it is bounded by the
+    # watched set, and this repository logs and gates deletions.
+    http_cache = GithubHttpCache(database_path) if get_github_sync_conditional_requests_enabled() else None
+    slow_metadata_max_age_seconds = get_github_sync_metadata_max_age_hours() * 3600
+
     repo_results: list[dict[str, Any]] = []
     for repo in target_repos:
         try:
@@ -1193,6 +1207,8 @@ def _refresh_github(
                 repo_full_name=repo,
                 token=token,
                 since_days=item_sync_days,
+                etag_cache=http_cache,
+                slow_metadata_max_age_seconds=slow_metadata_max_age_seconds,
             )
             repo_results.append(
                 {
@@ -1704,6 +1720,27 @@ def _refresh_dashboard_note(
     }
 
 
+def github_device_delay_seconds(*, artifact_sync_days: int | None, github_in_scope: bool, dry_run: bool) -> int:
+    """Seconds the scheduled hourly GitHub refresh should wait before its first GitHub request (GH-373).
+
+    Devices that share one GitHub quota were all firing the hourly job in the same minute,
+    so their runs landed on the counter together. Each device can set
+    ``github_sync_device_delay_minutes`` to start at a different minute instead, the way
+    the fleet Git Pulse collector already de-conflicts with an in-job delay (GH-282).
+
+    Exactly one caller waits: the hourly narrow-window refresh, recognised here by
+    ``artifact_sync_days``, which only that job passes. The daily refresh, the CLI, the
+    MCP tool and the dashboard all leave it unset and never wait; a dry run touches
+    nothing and waits for nothing. No timer or plist is involved, so nothing needs a
+    launchd reload to change a device's delay.
+    """
+    if dry_run or not github_in_scope or artifact_sync_days is None:
+        return 0
+    from rebalance.ingest.config import get_github_sync_device_delay_minutes
+
+    return get_github_sync_device_delay_minutes() * 60
+
+
 def refresh_index(
     database_path: Path,
     *,
@@ -1774,13 +1811,27 @@ def refresh_index(
                 }
             )
             requested_scopes = [s for s in requested_scopes if s != "github"]
-        elif not dry_run:
-            # If the stored PAT is deauthorized (401), fall back to the gh CLI
-            # token and persist it so this and the launchd jobs recover. No-op
-            # when the PAT is valid or gh is unavailable (e.g. under launchd).
-            from rebalance.ingest.github_scan import resolve_working_token
+        else:
+            # GH-373: after the local token lookup and before the token validation below,
+            # which is this function's first GitHub request. A missing token is reported
+            # at once, above, instead of N minutes late. Only the scheduled hourly
+            # narrow-window refresh waits.
+            device_delay = github_device_delay_seconds(
+                artifact_sync_days=artifact_sync_days, github_in_scope=True, dry_run=dry_run
+            )
+            if device_delay:
+                logger.info(
+                    "GitHub refresh: waiting %d minute(s) before the first GitHub request (github_sync_device_delay_minutes)",
+                    device_delay // 60,
+                )
+                time.sleep(device_delay)
+            if not dry_run:
+                # If the stored PAT is deauthorized (401), fall back to the gh CLI
+                # token and persist it so this and the launchd jobs recover. No-op
+                # when the PAT is valid or gh is unavailable (e.g. under launchd).
+                from rebalance.ingest.github_scan import resolve_working_token
 
-            resolved_token = resolve_working_token(resolved_token)
+                resolved_token = resolve_working_token(resolved_token)
 
     repos_list = list(repos or [])
 

@@ -1,0 +1,10 @@
+START 2026-12-01T01:12:52Z HEAD=196fc3b
+$ PYTHONPATH=src python scripts/spike.py --classify <file>   (the committed classifier, no network)
+--- spike-attempt-1.jsonl
+INCONCLUSIVE
+  - the counter is not where two charged requests and two free 304s put it, name: (seen, expected) {'repo_root': (1270, 1269), 'labels_page_1': (1273, 1270), 'repo_root_conditional': (1274, 1270), 'labels_page_1_conditional': (1275, 1270), 'post_control': (1276, 1270)}. Either another client on this token made requests during the spike, or a 304 was charged; the numbers cannot tell which. Rerun in a quieter minute.
+rc=2
+--- spike.jsonl
+PASS
+rc=0
+END 2026-12-01T01:12:53Z

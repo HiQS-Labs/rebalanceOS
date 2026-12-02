@@ -1,0 +1,65 @@
+START 2026-12-01T01:22:56Z HEAD=196fc3b211eb77323cf810dba3ec101c8e2529a2
+# (+ uncommitted: four wording corrections in the plan doc, and the files this commit adds under TESTS-RESULTS/2026-11-30+GH-373/)
+# python = .venv/bin/python, Python 3.12.13
+$ .venv/bin/python -m ruff check .
+All checks passed!
+rc=0
+$ .venv/bin/python -m ruff format --check .
+676 files already formatted
+rc=0
+$ .venv/bin/python -m mypy src/
+Success: no issues found in 121 source files
+rc=0
+$ .venv/bin/python utils/pdda/check_banned_imports.py --check
+sqlite gateway ratchet: clean (0 baseline file(s) matched exactly)
+banned-import ratchet: clean (29 baseline file(s) matched exactly)
+rc=0
+$ .venv/bin/python utils/pdda/check_script_inventory.py --check
+script-inventory ratchet: clean (matches baseline)
+rc=0
+$ .venv/bin/python utils/pdda/check_machine_paths.py --check
+check_machine_paths: clean (0 machine-local path violations)
+rc=0
+$ .venv/bin/python utils/pdda/check_read_layer.py --check
+read-layer ratchet: clean (52 baseline site(s) matched exactly)
+rc=0
+$ .venv/bin/python utils/pdda/check_near_duplicates.py --check
+near-duplicate canary: clean (7 baseline pair(s) matched exactly)
+rc=0
+
+# SUMMARY.md and provenance.jsonl were written before the next three ran
+$ .venv/bin/python scripts/check_doc_links.py
+checked 535 relative markdown links under <clone>
+no broken links, no machine-local paths
+rc=0
+$ .venv/bin/python -m pytest tests/test_doc_links.py tests/test_ci_ratchets.py -q -p no:cacheprovider
+.............                                                            [100%]
+13 passed in 1.44s
+rc=0
+
+$ pytest tests/test_github_http_cache.py tests/test_github_sync_quota.py tests/test_gh373_spike_classifier.py -q   (job-summary log lines left out)
+...............................................................          [100%]
+135 passed in 9.43s
+rc=0
+
+$ pytest HiQS/tests -q   (the hosted hiqs lane)
+SKIPPED [1] HiQS/tests/test_affinity.py:123: UNKNOWN, not pass: private_names.txt absent, so no name check ran. Create it (one lowercase name per line, gitignored) to enforce locally; the Phase 6 pre-extraction history scan remains the blocking gate.
+XFAIL HiQS/tests/test_contract.py::test_fake_candidates_reach_the_single_ranking_seam - M3 owns ranking; this protects the fake-source path until then.
+163 passed, 1 skipped, 1 xfailed in 1.56s
+rc=0
+
+$ python TESTS-RESULTS/2026-11-30+GH-373/scripts/summarize.py TESTS-RESULTS/2026-11-30+GH-373 | diff - TESTS-RESULTS/2026-11-30+GH-373/aggregate.jsonl
+identical (3 records)
+rc=0
+$ python TESTS-RESULTS/2026-11-30+GH-373/scripts/counter_delta.py TESTS-RESULTS/2026-11-30+GH-373/job-runs.jsonl | diff - TESTS-RESULTS/2026-11-30+GH-373/counter-delta.jsonl
+identical (9 records)
+rc=0
+
+$ secret-pattern scan: every added line of the branch (3d69746..working tree) and the campaign folder's untracked files
+# (patterns: ghp_, github_pat_, gho_, ghs_ each followed by 20+ word characters; a private-key header)
+0
+(count of matches above; 0 expected)
+
+$ git status --porcelain | grep -v '^??'   (tracked changes: the plan doc only)
+ M PROJECT/2-WORKING/GH-373-GITHUB-SYNC-QUOTA.md
+END 2026-12-01T01:23:12Z

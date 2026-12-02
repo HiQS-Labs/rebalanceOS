@@ -10,6 +10,24 @@
 > **not** reintroduce an `[Unreleased]` block — add to (or roll work into) the
 > current dated version instead. See AGENTS.md → "Versioning & Changelog".
 
+## [0.108.0] - 2026-11-30
+
+### Added
+
+- `rebalance github-quota-log` samples the quota GitHub reports for this token, through a free endpoint that GitHub does not count, into an append-only timeline. Several devices and every app token on one account share that quota; this is the record that shows when GitHub says it dropped and how fast. It shows what GitHub reports, which is not always the window a refusal is enforced on, so a refusal is attributed by its own headers. It schedules nothing: run it in a terminal when tracing a burst.
+- Three device-local settings for what the GitHub refresh spends, each with a get and a set command under `rebalance config`: whether conditional requests are on, how many hours a cached labels list is served before being checked again, and how many minutes (at most 30) the hourly refresh waits before its first GitHub request. Each setter refuses to write when the shared settings file cannot be read, so a damaged file is reported rather than replaced.
+- The hourly GitHub refresh's job summary now reports how many requests were conditional, how many came back unchanged, how many were served from the cache without a request, and how far GitHub's shared counter moved from the run's first response to its last. That last number is every client's, not the job's. The summary also reports the job's own charged requests after its first response; on a quiet token the two match, and a gap is another client or requests the summary cannot see. The comparison is unavailable when a response does not say which quota window it was enforced on.
+
+### Changed
+
+- The GitHub refresh asks GitHub whether each per-repo list changed before downloading it, and reuses the stored copy when GitHub says it did not. An unchanged list no longer uses quota. What the tables hold is the same, and the first refresh after this change fills the cache, so the saving starts with the next one.
+- A repo's labels list is served from that cache for a day before being checked again, instead of being fetched on every hourly refresh. Only a list that is provably one page (a page size of at most 100 was requested and the list is shorter) is served this way; a longer one, a list requested without a page size, and every other list is checked on each refresh. When two scheduled refreshes overlap and their answers arrive out of turn, the copy GitHub generated later is the one kept.
+- Devices that share one GitHub quota can start the hourly refresh at different minutes through a per-device setting, so their runs stop landing on the counter together. No scheduled job changes and nothing needs reloading.
+
+### Fixed
+
+- Three older test-campaign summaries linked to plan documents that had since moved to the completed folder. The links now follow them, which clears the hosted docs job and the link check in the main suite on the default branch.
+
 ## [0.107.1] - 2026-11-11
 
 ### Fixed

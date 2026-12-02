@@ -990,3 +990,82 @@ def config_set_defer_embeddings_on_battery(
 
     set_defer_embeddings_on_battery(enabled)
     typer.echo(f"[+] set defer_embeddings_on_battery={enabled}")
+
+
+# --- GitHub sync quota settings (GH-373) ---------------------------------------
+# Three device-local settings for what the GitHub refresh spends. Each prints the key it
+# wrote so the operator can see the name to put in rbos.config on the next device.
+
+
+@config_app.command("get-github-sync-device-delay")
+def config_get_github_sync_device_delay() -> None:
+    """Print how many minutes the hourly GitHub refresh waits before its first GitHub request."""
+    from rebalance.ingest.config import get_github_sync_device_delay_minutes
+
+    typer.echo(f"github_sync_device_delay_minutes: {get_github_sync_device_delay_minutes()}")
+
+
+@config_app.command("set-github-sync-device-delay")
+def config_set_github_sync_device_delay(
+    minutes: int = typer.Argument(..., help="Minutes to wait, 0-30; 0 disables the delay"),
+) -> None:
+    """Stagger this device's hourly GitHub refresh from others that share its quota."""
+    from rebalance.ingest.config import (
+        GITHUB_SYNC_DEVICE_DELAY_MAX_MINUTES,
+        set_github_sync_device_delay_minutes,
+    )
+
+    try:
+        set_github_sync_device_delay_minutes(minutes)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(f"[+] set github_sync_device_delay_minutes={minutes}")
+    if minutes:
+        typer.echo(
+            f"    applies from the next hourly run; give each device a different value "
+            f"(0-{GITHUB_SYNC_DEVICE_DELAY_MAX_MINUTES}), a different one on each device that shares the quota"
+        )
+
+
+@config_app.command("get-github-sync-metadata-max-age")
+def config_get_github_sync_metadata_max_age() -> None:
+    """Print how many hours a cached labels list is served without a request."""
+    from rebalance.ingest.config import get_github_sync_metadata_max_age_hours
+
+    typer.echo(f"github_sync_metadata_max_age_hours: {get_github_sync_metadata_max_age_hours()}")
+
+
+@config_app.command("set-github-sync-metadata-max-age")
+def config_set_github_sync_metadata_max_age(
+    hours: float = typer.Argument(..., help="Hours to serve a cached labels list, 0 to revalidate every refresh"),
+) -> None:
+    """Set how long the hourly GitHub refresh serves a cached labels list without asking."""
+    from rebalance.ingest.config import set_github_sync_metadata_max_age_hours
+
+    try:
+        set_github_sync_metadata_max_age_hours(hours)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(f"[+] set github_sync_metadata_max_age_hours={float(hours)}")
+
+
+@config_app.command("get-github-sync-conditional-requests")
+def config_get_github_sync_conditional_requests() -> None:
+    """Print whether the GitHub sync asks GitHub whether a list changed before downloading it."""
+    from rebalance.ingest.config import get_github_sync_conditional_requests_enabled
+
+    typer.echo(f"github_sync_conditional_requests_enabled: {get_github_sync_conditional_requests_enabled()}")
+
+
+@config_app.command("set-github-sync-conditional-requests")
+def config_set_github_sync_conditional_requests(
+    enabled: bool = typer.Argument(..., help="True to send conditional requests, False to download every list in full"),
+) -> None:
+    """Turn conditional requests in the GitHub sync on or off."""
+    from rebalance.ingest.config import set_github_sync_conditional_requests_enabled
+
+    try:
+        set_github_sync_conditional_requests_enabled(enabled)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(f"[+] set github_sync_conditional_requests_enabled={enabled}")

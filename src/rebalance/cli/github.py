@@ -400,3 +400,44 @@ def github_close_candidates_cmd(
             )
             for line in item.evidence[:3]:
                 typer.echo(f"      {line}")
+
+
+@app.command("github-quota-log")
+def github_quota_log(
+    interval: float = typer.Option(60.0, "--interval", min=1.0, help="Seconds between samples"),
+    count: int = typer.Option(1, "--count", min=0, help="Samples to take; 0 keeps sampling until interrupted"),
+    log_file: Path | None = typer.Option(
+        None, "--log-file", help="Append here instead of temp/logs/github_quota.jsonl"
+    ),
+) -> None:
+    """Sample the quota GitHub reports for this token (a free endpoint) into a timeline (GH-373).
+
+    Several devices and every app token on one account share one quota. This is the
+    timeline that shows when GitHub says it dropped and how fast. It is what the free
+    /rate_limit endpoint reports at each sample; an enforced refusal can land on a
+    different window, so attribute a 403 by that response's own headers. It schedules
+    nothing: run it in a terminal when tracing a burst, with --count 0 to keep going.
+    """
+    from rebalance.ingest._http import GitHubHTTPError
+    from rebalance.ingest.config import get_github_token
+    from rebalance.ingest.github_quota import format_quota_sample, quota_log_path, record_quota_samples
+
+    token = (get_github_token() or "").strip()
+    if not token:
+        typer.echo("GitHub token not configured. Use `rebalance config set-github-token`.")
+        raise typer.Exit(2)
+    target = log_file or quota_log_path()
+    try:
+        # Each sample is printed as it is taken, so an open-ended run streams instead of
+        # holding a history to dump when it is stopped.
+        taken = record_quota_samples(
+            token,
+            log_path=target,
+            count=count,
+            interval=interval,
+            on_sample=lambda sample: typer.echo(format_quota_sample(sample)),
+        )
+    except GitHubHTTPError as exc:
+        typer.echo(f"GitHub quota lookup failed: {exc.status} {exc.url}")
+        raise typer.Exit(1) from exc
+    typer.echo(f"Appended {taken} sample(s) to {target}")

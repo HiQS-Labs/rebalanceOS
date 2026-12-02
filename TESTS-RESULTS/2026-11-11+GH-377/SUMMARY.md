@@ -1,6 +1,6 @@
 # GH-377 campaign: GH-178 quarantine expiry and fixture aging
 
-Issue: https://github.com/HiQS-Labs/rebalanceOS/issues/377 · Plan: [GH-377](../../PROJECT/2-WORKING/GH-377-AUTO-PROMOTE-FIXTURE-AGING.md) · Base `88a8972` · Fix `ae11876` (test-only)
+Issue: https://github.com/HiQS-Labs/rebalanceOS/issues/377 · Plan: [GH-377](../../PROJECT/3-COMPLETED/GH-377-AUTO-PROMOTE-FIXTURE-AGING.md) · Base `88a8972` · Fix `ae11876` (test-only)
 
 | Acceptance | Result | Receipt |
 |---|---|---|

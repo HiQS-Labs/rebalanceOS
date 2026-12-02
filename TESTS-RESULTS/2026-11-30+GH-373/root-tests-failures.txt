@@ -1,0 +1,25 @@
+START 2026-12-01T01:15:11Z HEAD=196fc3b
+# The 4 failures in root-tests.txt: cause, and why they are not this branch's.
+# (the checkout path is replaced by <clone> and the pytest temp dir by <tmp>; nothing else changed)
+$ pytest tests/test_daily_issue_status.py --tb=line
+E   AttributeError: module 'os' has no attribute 'waitid'. Did you mean: 'waitpid'?
+<clone>/utils/py/releases_cycle.py:103: AttributeError: module 'os' has no attribute 'waitid'. Did you mean: 'waitpid'?
+=========================== short test summary info ============================
+FAILED tests/test_daily_issue_status.py::test_populated_collector_is_readonly_and_egress_is_whitelisted
+FAILED tests/test_daily_issue_status.py::test_collector_joins_ledger_alias_to_canonical_native_identity
+FAILED tests/test_daily_issue_status.py::test_failed_second_root_is_visible_uncertainty_not_confirmed_work
+FAILED tests/test_daily_issue_status.py::test_issue_display_cap_retains_quiet_active_before_other_context
+4 failed, 23 passed in 2.53s
+
+$ git diff --stat 3d69746..HEAD -- utils/py/releases_cycle.py tests/test_daily_issue_status.py
+(no output above: this branch touches neither file)
+
+$ git log --format='%h %ad %s' --date=short -S'os.waitid' -- utils/py/releases_cycle.py | tail -1
+9fd0d49 2026-09-22 feat(daily): optional recorded task status reader (GH-233) (#235)
+9fd0d49 is an ancestor of the base 3d69746
+
+$ python -c "import os,platform,sys; print(sys.version.split()[0], platform.platform(), hasattr(os,'waitid'))"
+3.12.13 macOS-15.8.2-arm64-arm-64bit has os.waitid: False
+
+# The same four fail on the untouched base (root-tests-baseline.txt); on hosted Ubuntu they pass (CI run on development, see PR).
+END 2026-12-01T01:15:14Z

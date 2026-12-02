@@ -1,0 +1,42 @@
+You are an independent code reviewer. Execute the skill `review-pr-xyz` end to end on the GitHub pull request HiQS-Labs/rebalanceOS#380 and produce its graded report. You did not write this PR. Report only: you never fix, commit, push, approve, request changes, merge, or post anything.
+
+## Read these first, in this order (the skill you are executing and the skills it delegates to)
+
+1. <home>/.zcode/skills/review-pr-xyz/SKILL.md   (the skill; its relative links are stale, so use the paths here)
+2. <home>/.zcode/skills/review-code-xyz/SKILL.md (Phase 1 recon lanes A-E and Step N+1; Phase 2 ground-truth tests; Phase 4 categories and report schema)
+3. <home>/.zcode/skills/recon/SKILL.md           (the mechanics of the recon)
+4. <home>/.zcode/skills/debug-mantra/SKILL.md    (the mechanics of repro, trace, mutate to red)
+
+The repository's own rules (AGENTS.md, ROUTER.md, SOP.md in the clone) apply to what a correct change looks like. This repository, rebalanceOS, does not ban new test files; that part of the skill is about a different repository.
+
+## Your environment. These facts replace the skill's Phase 0 network steps
+
+- Your working directory is a disposable full clone of the repository, checked out detached at the PR head 42bd9f28f0f0073c3e1cb3ddf2d30a3b7f9bce17. In this clone `origin/development` is 3d697466dbf0520c76146608787c0937e6275c0a, the PR's base. The clone's `.venv/bin/python` has the project's dependencies and pytest. Pass `-p no:cacheprovider` to pytest.
+- You have no network. Everything the skill fetches with `gh` in Phase 0 has been fetched for you into `temp/pr-380/` inside the clone:
+  - `pr-380.json` (title, body, commits, head and base, closing-issue references), `pr-380.diff`, `pr-380-checks.txt`
+  - `issue-373.json` and `issue-62.json` (the referenced issues, with their comments)
+  - `merged-search-*.json` (merged PRs found by the obvious search terms)
+  - `hosted-run-46566428432.json` and `hosted-totals.txt` (the hosted CI run on the PR head), `hosted-run-46553241211.json` (the earlier run on cfc21d5 that failed one test)
+- One more ground-truth source, read-only: the device's job log `<home>/rebalance-runtime/temp/logs/github_sync_2026-11-30.log`, from which the campaign's committed baseline records were extracted (`TESTS-RESULTS/2026-11-30+GH-373/scripts/extract_job_runs.py`). You may read that single file to check the baseline claim against the job's own log. Do not read or run anything else under that directory.
+- The live GitHub API spike the PR cites cannot be repeated: no network, and no credential is available to you. Audit it from its records with the committed classifier (`PYTHONPATH=src .venv/bin/python TESTS-RESULTS/2026-11-30+GH-373/scripts/spike.py --classify <records file>`; exit 0 is PASS, 2 is INCONCLUSIVE) and from its code, and say in the report that you did not re-run it live.
+- The same goes for the credential check: audit `credential-check.txt` and the code path it describes; you cannot repeat it.
+- Do not run `rebalance doctor`: on this machine it blocks on a macOS keychain prompt. Do not touch any directory outside this clone apart from the four skill files and the one log file named above. Never print a credential; none should be reachable.
+- Experiments and mutations belong in this clone only. To test the base, run `git checkout --detach origin/development` here and return with `git checkout --detach 42bd9f28f0f0073c3e1cb3ddf2d30a3b7f9bce17`. Restoring a file with `git checkout -- <path>` is acceptable inside this disposable clone and nowhere else. Leave the clone's tracked tree clean before you finish: `git status --porcelain` must show no tracked change, and HEAD must be 42bd9f2 again.
+- Known on this machine, which you should verify rather than trust: four tests in `tests/test_daily_issue_status.py` fail on macOS both at the base and at the PR head because `utils/py/releases_cycle.py` calls `os.waitid`, which macOS CPython lacks. The PR says it does not touch that file.
+
+## What the PR claims (from its body). Give each one a verdict: Valid, Invalid, or Unverifiable, with evidence
+
+- Core defect: the hourly GitHub refresh is a fixed sweep. On the reporting device each of 10 runs on 2026-11-30 made 637-705 requests over 88 repositories with `not_modified_requests` 0; the shared quota counter moved 1,194-1,769 during a run while the job's own count was 637-696 (9 runs).
+- Request: the body says "Refs #373 and #62. Neither closes here." For the request claim, know that the operator's instruction to the author, after the author's findings comment on #373, was: "make the PR for 4 cheapest fixes", and the PR says its four changes are those four. #373's own body lists a different "smallest fix"; judge for yourself whether that matters and say why.
+- Four changes: conditional requests with cached-body replay; labels served from the cache for a day when the list is provably one page; a per-device start delay for the scheduled hourly refresh; a quota recorder (a CLI command and two job-summary fields).
+- Scope: what the `github_*` tables hold is unchanged; no plist or timer change and nothing to reload; nothing is ever deleted from the cache; the new settings setters read strictly and never overwrite a damaged settings file; no new dependencies.
+- Evidence: 135 new tests across three files, written red-first; 13 mutation witnesses, 13 killed; local root lane 2,973 passed and 4 failed (the pre-existing four); hosted CI green on 42bd9f2 (run 46566428432); a live spike classified PASS; the spike's credential is the same account as the scheduled job's; the post-merge move of the plan doc was rehearsed.
+- Novelty: the change has not already landed on development.
+- Independent review: three earlier Codex rounds, each FAIL, all findings fixed; the revision after round 3 has had no independent review. Your review is that review.
+- Everything else the body, the commit messages and the plan doc `PROJECT/2-WORKING/GH-373-GITHUB-SYNC-QUOTA.md` assert.
+
+## Deliverable
+
+1. Write the report to `temp/review-380-<YYYYMMDD-HHMM>.md` in the clone (local time), following review-code-xyz Phase 4's report schema with the two changes review-pr-xyz specifies: a `### Claim Validation` table directly under the summary table, and `### Suggested Fixes` instead of "Reversible Adaptations Executed". Header lines: `**Review Mode:** Claim-Validated Ground Truth (/recon + /debug-mantra), report-only` and `**Head reviewed:** 42bd9f28f0f0073c3e1cb3ddf2d30a3b7f9bce17`. The first sentence gives the verdict, the blocker count, and whether the core claim held. The verdict line says "draft". Every finding cites `file:line`. Anything you could not check goes under Unknowns and is never counted as verified.
+2. Do NOT post the report. You have no network; the orchestrator posts it verbatim.
+3. Your final message is exactly four things, in this order: the skill's "Review-PR Discipline" recital block verbatim; the verdict line; the absolute path of the report file you wrote; one line per mutation or experiment you ran with its outcome.

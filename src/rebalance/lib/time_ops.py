@@ -10,6 +10,7 @@ import logging
 import os
 import re
 from datetime import date, datetime, timedelta, timezone
+import email.utils
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -147,6 +148,23 @@ def now_utc() -> datetime:
 def _now_utc() -> datetime:
     """Backward-compatible private alias for :func:`now_utc`."""
     return now_utc()
+
+
+def http_date_epoch(value: Any) -> float | None:
+    """Epoch seconds of an HTTP ``Date`` header (RFC 9110's preferred form), or None.
+
+    GitHub stamps every response with the time it was generated. That is the only ordering
+    evidence available when two refreshes' responses for one URL arrive out of turn (GH-373).
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = email.utils.parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.timestamp()
 
 
 def utc_date_days_ago(days: int) -> str:

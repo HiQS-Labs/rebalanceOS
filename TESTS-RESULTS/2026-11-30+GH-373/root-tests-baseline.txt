@@ -1,0 +1,42 @@
+START 2026-11-30T23:54:36Z HEAD=3d69746 (baseline, untouched development)
+        broken, machine, checked = checker.check(ROOT)
+        self.assertGreater(checked, 100, "scanner found almost nothing — it is probably misconfigured")
+>       self.assertEqual(broken, [], f"{len(broken)} broken link(s)")
+E       AssertionError: Lists differ: ['TESTS-RESULTS/2026-11-11+GH-375/SUMMARY.[312 chars].md'] != []
+E       
+E       First list contains 3 additional elements.
+E       First extra element 0:
+E       'TESTS-RESULTS/2026-11-11+GH-375/SUMMARY.md:7: broken link -> ../../PROJECT/2-WORKING/GH-375-T3-CODE-SESSION-STORE.md'
+E       
+E       + []
+E       - ['TESTS-RESULTS/2026-11-11+GH-375/SUMMARY.md:7: broken link -> '
+E       -  '../../PROJECT/2-WORKING/GH-375-T3-CODE-SESSION-STORE.md',
+E       -  'TESTS-RESULTS/2026-10-30+GH-370/SUMMARY.md:4: broken link -> '
+E       -  '../../PROJECT/2-WORKING/GH-370-T3-CLIO-CAPTURE.md',
+E       -  'TESTS-RESULTS/2026-11-11+GH-377/SUMMARY.md:3: broken link -> '
+E       -  '../../PROJECT/2-WORKING/GH-377-AUTO-PROMOTE-FIXTURE-AGING.md'] : 3 broken link(s)
+
+tests/test_doc_links.py:108: AssertionError
+=============================== warnings summary ===============================
+tests/test_portfolio_matrix.py:8
+  <clone>/tests/test_portfolio_matrix.py:8: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+SKIPPED [1] tests/test_mlx_cache_cap.py:115: no usable Metal device (probed out-of-process; MLX would abort this run rather than raise) — GH-250
+SKIPPED [5] tests/test_mlx_cache_cap.py: MLX embeddings pipeline superseded by SentenceTransformer (GH-81)
+SKIPPED [3] tests/test_mlx_cache_cap.py:205: MLX embeddings pipeline superseded by SentenceTransformer (GH-81)
+SKIPPED [4] tests/test_mlx_instrumentation.py: MLX embeddings pipeline superseded by SentenceTransformer (GH-81)
+SKIPPED [3] tests/test_mlx_instrumentation.py:162: MLX embeddings pipeline superseded by SentenceTransformer (GH-81)
+SKIPPED [1] tests/test_web_surface.py:135: pulse_web.py --out failed or produced no output (DB may be absent)
+SKIPPED [1] tests/test_web_surface.py:139: pulse_web.py --out failed or produced no output (DB may be absent)
+SKIPPED [1] tests/test_web_surface.py:131: pulse_web.py --out failed or produced no output (DB may be absent)
+SKIPPED [1] tests/test_web_surface.py:146: pulse_web.py --out failed or produced no output (DB may be absent)
+FAILED tests/test_daily_issue_status.py::test_populated_collector_is_readonly_and_egress_is_whitelisted
+FAILED tests/test_daily_issue_status.py::test_collector_joins_ledger_alias_to_canonical_native_identity
+FAILED tests/test_daily_issue_status.py::test_failed_second_root_is_visible_uncertainty_not_confirmed_work
+FAILED tests/test_daily_issue_status.py::test_issue_display_cap_retains_quiet_active_before_other_context
+FAILED tests/test_doc_links.py::RepoTests::test_repo_is_clean - AssertionErro...
+5 failed, 2837 passed, 20 skipped, 1 warning, 171 subtests passed in 228.76s (0:03:48)
+rc=1 END 2026-11-30T23:58:25Z

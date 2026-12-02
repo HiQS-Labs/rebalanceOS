@@ -1,0 +1,65 @@
+---
+Goal: Independent review, round 3, of GH-373 — the last round before the relay escalates
+Date: 2026-11-30
+Reviewer: codex (read-only, advisory)
+Operational Envelope: Local single-operator CLI harness (macOS launchd jobs on a few devices) with one shared GitHub token. Tests and machinery must be commensurate with scope; the repository's own stated rules (AGENTS.md, ROUTER.md, SCHEDULER.md, SOP.md) govern.
+---
+
+# Context
+
+Third review of branch `feat/rebalanceOS-gh373-github-sync-quota-2026-11-30` against
+`origin/development` (`3d69746`). Rounds 1 and 2 are committed verbatim under
+`TESTS-RESULTS/2026-11-30+GH-373/qa/` (both FAIL). The plan doc's "Independent review" section
+tabulates every finding and its disposition. Read that table, then round 2, then the code.
+
+    git log --oneline 3d69746..HEAD
+    git diff 49d9066..HEAD -- src tests PROJECT SCHEDULER.md AGENTS.md ARCHITECTURE.md CHANGELOG.md
+    git diff 49d9066..HEAD -- TESTS-RESULTS/2026-11-30+GH-373/scripts
+
+Read in full:
+
+- `PROJECT/2-WORKING/GH-373-GITHUB-SYNC-QUOTA.md` (revised; section "Phase 0 spike" holds the
+  strict outcome definitions).
+- `src/rebalance/ingest/_http.py`: `is_cache_only_eligible`, `HttpCacheStore`,
+  `_used_delta_same_window`, `record_headers`, `_get_json_cached`.
+- `src/rebalance/ingest/db/github_http_cache.py` (`put` with the `observed_at` ordering guard),
+  `src/rebalance/ingest/db/migrations/0011_github_http_cache.sql`, `src/rebalance/lib/time_ops.py`
+  (`http_date_epoch`), `src/rebalance/cli/config_cmds.py` (the three settings commands).
+- `TESTS-RESULTS/2026-11-30+GH-373/scripts/spike.py` (the rewritten classifier and runner),
+  `scripts/mutate.py`, `mutation-witnesses.txt` (13 mutations, all reported killed).
+- Tests: `tests/test_github_http_cache.py`, `tests/test_github_sync_quota.py`,
+  `tests/test_gh373_spike_classifier.py`.
+
+Non-goals are unchanged. The Phase 0 spike has **not** been run; it runs after this review.
+
+# Questions
+
+Cite `file:line`. A request for a behaviour change needs `Observed input:`, `Affected scope:`
+and `Falsifier:`. Narrow non-mutating probes only; suites are not runnable here.
+
+1. **Round 2's three blockers.** Fixed, partially, or not? Name the fixing line and the test
+   that would fail without it:
+   (a) all three settings commands against a damaged file — exit code, message, no traceback;
+   (b) the classifier — try to make it PASS an invalid trace: out-of-order records, a missing or
+   non-integer reset, a missing or different resource, a repeat carrying the wrong URL or ETag,
+   a record with another schema version, a counter that lands on the expected values by
+   coincidence. Is "charged 304 = INCONCLUSIVE" the honest call?
+   (c) the runbook test after the doc moves to `3-COMPLETED`.
+2. **The write-ordering guard.** `put` orders by the response's `Date` header via an upsert
+   `WHERE`. Is the SQL right on SQLite as bundled with Python 3.12 and 3.13 (both in CI)? Does
+   `cursor.rowcount` mean what the code assumes after `INSERT … ON CONFLICT DO UPDATE … WHERE`
+   when the WHERE is false (no update)? What happens with a missing `Date` header, a malformed
+   one, or a `Date` with a non-GMT zone?
+3. **Eligibility.** Can any sequence of requests now stitch a labels list at mixed ages, or
+   serve a stale or incomplete list without a request? Consider a caller that omits `per_page`,
+   one that passes `page=01`, a body that is a list of exactly `per_page` items, and a list that
+   shrank from two pages to one.
+4. **Anything the fixes broke.**
+5. **Merge evidence.** What is still missing before this can merge, in your view, beyond the
+   live Phase 0 PASS and the final-revision receipts that are known to be pending?
+
+# Output
+
+Findings in `[Blocker]` / `[Should]` / `[Nit]` / `[Pass]`, each with `file:line`; then one short
+paragraph per question; then exactly one final line: `VERDICT: PASS`, `VERDICT: FAIL` or
+`VERDICT: PARKED`. PASS means no `[Blocker]` stands.

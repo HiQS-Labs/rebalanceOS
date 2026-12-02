@@ -1,0 +1,30 @@
+START 2026-12-01T00:58:58Z HEAD=00b55284b42a8f6e762c6cd25106df258851f678 python=Python 3.12.13
+$ ruff check .
+All checks passed!
+rc=0
+$ ruff format --check .
+676 files already formatted
+rc=0
+$ mypy src/
+Success: no issues found in 121 source files
+rc=0
+$ python utils/pdda/check_banned_imports.py --check
+sqlite gateway ratchet: clean (0 baseline file(s) matched exactly)
+banned-import ratchet: clean (29 baseline file(s) matched exactly)
+rc=0
+$ python utils/pdda/check_script_inventory.py --check
+script-inventory ratchet: clean (matches baseline)
+rc=0
+$ python utils/pdda/check_machine_paths.py --check
+check_machine_paths: clean (0 machine-local path violations)
+rc=0
+$ python utils/pdda/check_read_layer.py --check
+read-layer ratchet: clean (52 baseline site(s) matched exactly)
+rc=0
+$ python utils/pdda/check_near_duplicates.py --check
+near-duplicate canary: clean (7 baseline pair(s) matched exactly)
+rc=0
+$ python scripts/check_doc_links.py
+no broken links, no machine-local paths
+rc=0
+END 2026-12-01T00:59:00Z

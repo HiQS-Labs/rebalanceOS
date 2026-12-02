@@ -75,6 +75,27 @@ since GH-175 **no two jobs share a minute**:
   overlap: `daily-sync` runs ~25–30 min from 06:30 and still spans `github-sync`
   at :45. That overlap is handled by GH-131's bounded SQLite retry.
 
+- **`github-sync` can wait before it starts on a given device (GH-373).** Devices
+  that share one GitHub quota all fire this job at :45, so their runs land on
+  that counter in the same few minutes. A device that sets
+  `github_sync_device_delay_minutes` (for example `0`, `5`, `10` across three
+  devices via `rebalance config set-github-sync-device-delay 5`, range 0–30)
+  sleeps that long before the job's `github,focus5` collector loop runs, so the
+  delay holds back Focus 5 on staggered devices as well as the first GitHub
+  request. The timer above does not change and nothing is reloaded:
+  the wait is read from device-local config inside the job, the same shape as the
+  fleet Git Pulse collector's device delay. Only this job's narrow-window refresh
+  waits; the daily refresh, the CLI, the MCP tool and dry runs never do. Each
+  hourly run also asks GitHub whether each per-repo list changed before
+  downloading it (conditional requests, GH-373), and serves a repo's one-page labels
+  list (at most 100 labels, requested with a page size) from that cache for a day, so
+  a quiet hour costs a fraction of a full sweep; the
+  run's `github_http_job_summary` line reports how many requests were
+  conditional, how many came back unchanged, and how far GitHub's shared counter
+  moved from the run's first response to its last (`used_delta_same_window`, every
+  client's, not this job's; on a quiet token it equals the summary's
+  `own_charged_after_first_response`).
+
 - **obsidian-vault-embeddings includes the `semantic` scope intentionally** — vault ingest
   alone only updates raw tables; the semantic backfill+embed is what makes a
   note edited at 10:05 searchable by 10:16.
@@ -152,6 +173,7 @@ is what keeps the deferred 3-Eyes plists safe (GH-59).
 | Install / reinstall named jobs | `bash scripts/stack.sh install <job>...` (same flow and binding guard as `up`) |
 | Run a job now | `bash scripts/<job>.sh` |
 | Tail a job log | `cat temp/logs/<job_name>_$(date +%Y-%m-%d).log` |
+| Watch the shared GitHub quota | `rebalance github-quota-log --interval 60 --count 0` (a free endpoint; appends one JSON line per sample to `temp/logs/github_quota.jsonl`; schedules nothing). It shows what GitHub reports; an enforced refusal can land on another window (GH-59), so attribute a 403 by that response's own headers. |
 | Job lifecycle history | `temp/logs/auth_activity.jsonl` (also `rebalance serve` → /auth-log, the System Log page) |
 | Health-check state changes | same log, `source=health` — written on TRANSITION only by `rebalance.ingest.health_log`, never once per run |
 | Verify templates match installed plists | render with the `install_common.sh` substitutions and `diff` against `~/Library/LaunchAgents/` |

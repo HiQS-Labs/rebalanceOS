@@ -1,0 +1,106 @@
+RED FIRST — tests/test_github_http_cache.py against the tree before any source change (2026-12-01T00:02:54Z, HEAD=f618714 + uncommitted test file)
+
+==================================== ERRORS ====================================
+_______________ ERROR collecting tests/test_github_http_cache.py _______________
+ImportError while importing test module '~/Documents/GH Repos/rebalanceOS-gh373-github-sync-quota-2026-11-30/tests/test_github_http_cache.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/opt/homebrew/Cellar/python@3.12/3.12.13_4/Frameworks/Python.framework/Versions/3.12/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_github_http_cache.py:19: in <module>
+    from rebalance.ingest._http import GitHubClient, GitHubHTTPError, is_conditional_cacheable
+E   ImportError: cannot import name 'is_conditional_cacheable' from 'rebalance.ingest._http' (~/Documents/GH Repos/rebalanceOS-gh373-github-sync-quota-2026-11-30/src/rebalance/ingest/_http.py)
+=========================== short test summary info ============================
+ERROR tests/test_github_http_cache.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 error in 0.21s
+rc=2
+
+RED FIRST — tests/test_github_sync_quota.py against the tree before fix 3 and fix 4 (2026-12-01T00:09:20Z, HEAD=a9263a3 + uncommitted test file)
+    
+>       assert runner.invoke(app, ["config", "set-github-sync-device-delay", "30"]).exit_code == 0
+E       AssertionError: assert 2 == 0
+E        +  where 2 = <Result SystemExit(2)>.exit_code
+E        +    where <Result SystemExit(2)> = invoke(app, ['config', 'set-github-sync-device-delay', '30'])
+E        +      where invoke = <typer.testing.CliRunner object at 0x1026ba9c0>.invoke
+
+tests/test_github_sync_quota.py:319: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_github_sync_quota.py::test_device_delay_only_applies_to_the_scheduled_hourly_refresh[7-True-False-1800]
+FAILED tests/test_github_sync_quota.py::test_device_delay_only_applies_to_the_scheduled_hourly_refresh[None-True-False-0]
+FAILED tests/test_github_sync_quota.py::test_device_delay_only_applies_to_the_scheduled_hourly_refresh[7-False-False-0]
+FAILED tests/test_github_sync_quota.py::test_device_delay_only_applies_to_the_scheduled_hourly_refresh[7-True-True-0]
+FAILED tests/test_github_sync_quota.py::test_device_delay_is_zero_when_the_key_is_unset
+FAILED tests/test_github_sync_quota.py::test_hourly_refresh_waits_before_its_first_github_request
+FAILED tests/test_github_sync_quota.py::test_quota_log_appends_one_json_line_per_sample
+FAILED tests/test_github_sync_quota.py::test_quota_log_honours_count_and_interval
+FAILED tests/test_github_sync_quota.py::test_quota_log_can_append_to_a_chosen_file
+FAILED tests/test_github_sync_quota.py::test_quota_log_without_a_token_exits_with_a_message_and_writes_nothing
+FAILED tests/test_github_sync_quota.py::test_quota_log_reports_a_github_failure
+FAILED tests/test_github_sync_quota.py::test_config_commands_set_and_print_the_github_sync_settings
+12 failed, 7 passed in 1.39s
+rc=1
+
+RED FIRST — round 2 (after independent review): tests/test_github_http_cache.py, tests/test_github_sync_quota.py, tests/test_gh373_spike_classifier.py against HEAD=eaaa2da + uncommitted test changes (2026-12-01T00:25:20Z)
+16:25:21 WARNING rebalance.ingest._http: GitHub HTTP cache touch failed; making a plain request
+16:25:21 WARNING rebalance.ingest._http: GitHub HTTP cache touch failed; making a plain request
+WARNING  rebalance.ingest._http:_http.py:634 GitHub HTTP cache touch failed; making a plain request
+WARNING  rebalance.ingest._http:_http.py:634 GitHub HTTP cache touch failed; making a plain request
+FAILED tests/test_github_http_cache.py::test_a_blank_since_parameter_is_still_time_varying
+FAILED tests/test_github_http_cache.py::test_labels_under_max_age_are_served_without_any_request_while_milestones_revalidate
+FAILED tests/test_github_http_cache.py::test_slow_metadata_is_exactly_the_labels_list_of_a_repo[https://api.github.com/repos/acme/labels-False]
+FAILED tests/test_github_http_cache.py::test_slow_metadata_is_exactly_the_labels_list_of_a_repo[https://api.github.com/repos/acme/labels?per_page=100&page=1-False]
+FAILED tests/test_github_http_cache.py::test_slow_metadata_is_exactly_the_labels_list_of_a_repo[https://api.github.com/repos/acme/milestones-False]
+FAILED tests/test_github_http_cache.py::test_slow_metadata_is_exactly_the_labels_list_of_a_repo[url6-False]
+FAILED tests/test_github_http_cache.py::test_slow_metadata_is_exactly_the_labels_list_of_a_repo[https://api.github.com/repos/AcmeOrg/widgets/issues/7/labels-False]
+FAILED tests/test_github_http_cache.py::test_slow_metadata_is_exactly_the_labels_list_of_a_repo[https://api.github.com/user/labels-False]
+FAILED tests/test_github_http_cache.py::test_the_repo_root_of_a_repo_named_labels_revalidates_under_max_age
+FAILED tests/test_github_http_cache.py::test_a_multipage_labels_list_is_never_served_from_the_cache
+FAILED tests/test_github_http_cache.py::test_a_304_on_slow_metadata_refreshes_its_age
+FAILED tests/test_github_http_cache.py::test_sync_repopulates_its_tables_from_replayed_bodies
+FAILED tests/test_github_http_cache.py::test_sqlite_store_round_trip_touch_and_missing_table
+FAILED tests/test_github_http_cache.py::test_a_late_304_cannot_refresh_an_entry_it_did_not_validate
+FAILED tests/test_github_sync_quota.py::test_device_delay_defaults_to_zero_and_clamps_to_30
+FAILED tests/test_github_sync_quota.py::test_device_delay_setter_round_trips_and_rejects_out_of_range
+FAILED tests/test_github_sync_quota.py::test_metadata_max_age_defaults_to_24_hours
+FAILED tests/test_github_sync_quota.py::test_setters_refuse_to_overwrite_an_unreadable_settings_file
+FAILED tests/test_github_sync_quota.py::test_hourly_refresh_waits_after_the_local_token_lookup_and_before_its_first_github_request
+FAILED tests/test_github_sync_quota.py::test_other_callers_of_refresh_index_never_wait
+FAILED tests/test_github_sync_quota.py::test_a_missing_token_is_reported_without_waiting
+FAILED tests/test_github_sync_quota.py::test_an_interrupted_open_ended_run_keeps_what_it_sampled_and_prints_no_history
+FAILED tests/test_github_sync_quota.py::test_every_command_in_the_plan_doc_runs
+FAILED tests/test_github_sync_quota.py::test_config_commands_set_and_print_the_github_sync_settings
+FAILED tests/test_gh373_spike_classifier.py::test_each_outcome_is_reached_for_its_own_reason[pass-PASS-0]
+FAILED tests/test_gh373_spike_classifier.py::test_each_outcome_is_reached_for_its_own_reason[charged-304-FAIL-1]
+FAILED tests/test_gh373_spike_classifier.py::test_each_outcome_is_reached_for_its_own_reason[validator-unstable-FAIL-1]
+FAILED tests/test_gh373_spike_classifier.py::test_each_outcome_is_reached_for_its_own_reason[no-etag-FAIL-1]
+FAILED tests/test_gh373_spike_classifier.py::test_each_outcome_is_reached_for_its_own_reason[concurrent-client-INCONCLUSIVE-2]
+FAILED tests/test_gh373_spike_classifier.py::test_each_outcome_is_reached_for_its_own_reason[window-rolled-INCONCLUSIVE-2]
+FAILED tests/test_gh373_spike_classifier.py::test_a_charged_304_and_a_concurrent_client_are_told_apart
+FAILED tests/test_gh373_spike_classifier.py::test_incomplete_records_are_never_a_pass
+32 failed, 61 passed in 3.83s
+rc=1
+
+RED FIRST — round 3 (after independent review round 2) against HEAD=49d9066 + uncommitted test changes (2026-12-01T00:41:19Z)
+FAILED tests/test_github_http_cache.py::test_cache_only_needs_a_known_page_size_and_a_list_body
+FAILED tests/test_github_http_cache.py::test_a_late_older_response_cannot_replace_a_newer_cache_row
+FAILED tests/test_github_http_cache.py::test_the_counter_delta_is_refused_across_two_quota_resources
+FAILED tests/test_github_sync_quota.py::test_each_settings_command_reports_a_damaged_file_cleanly
+FAILED tests/test_github_sync_quota.py::test_the_quota_log_prints_its_first_sample_before_the_second_is_taken
+5 failed, 113 passed in 9.42s
+rc=1
+
+RED FIRST — round 4 (after independent review round 3) against HEAD=2099005 + uncommitted test changes (2026-12-01T00:54:44Z)
+FAILED tests/test_github_http_cache.py::test_cache_only_needs_a_page_size_github_will_honour_and_that_is_not_above_its_cap[101]
+FAILED tests/test_github_http_cache.py::test_cache_only_needs_a_page_size_github_will_honour_and_that_is_not_above_its_cap[\xb2]
+FAILED tests/test_github_http_cache.py::test_cache_only_needs_a_page_size_github_will_honour_and_that_is_not_above_its_cap[1000000]
+FAILED tests/test_github_http_cache.py::test_the_summary_names_the_jobs_own_charged_requests_after_its_first_response
+FAILED tests/test_github_http_cache.py::test_the_own_count_is_right_when_the_first_response_is_itself_a_free_304
+FAILED tests/test_github_http_cache.py::test_the_counter_delta_is_unavailable_when_a_resource_header_is_missing
+FAILED tests/test_gh373_spike_classifier.py::test_a_trace_that_is_not_the_frozen_experiment_is_inconclusive[schema_version true (True == 1 in Python)-<lambda>]
+FAILED tests/test_gh373_spike_classifier.py::test_a_trace_that_is_not_the_frozen_experiment_is_inconclusive[every URL removed-<lambda>]
+FAILED tests/test_gh373_spike_classifier.py::test_a_trace_that_is_not_the_frozen_experiment_is_inconclusive[every URL the same wrong one-<lambda>]
+FAILED tests/test_gh373_spike_classifier.py::test_a_trace_that_is_not_the_frozen_experiment_is_inconclusive[the labels page is not the first page-<lambda>]
+10 failed, 125 passed in 9.94s
+rc=1

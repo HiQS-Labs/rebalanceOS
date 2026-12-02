@@ -1,0 +1,5 @@
+START 2026-12-01T00:33:51Z HEAD=49d9066
+{"schema_version": 1, "operations_each": 400, "put_us_per_call": 2387.8, "get_us_per_call": 2109.9, "body_bytes": 3110, "note": "one connection open+close per call, sqlite-vec loaded each time, on a local SSD; a GitHub list request takes ~0.3 s"}
+{"schema_version": 1, "operations_each": 400, "put_us_per_call": 2260.3, "get_us_per_call": 2014.9, "body_bytes": 3110, "note": "one connection open+close per call, sqlite-vec loaded each time, on a local SSD; a GitHub list request takes ~0.3 s"}
+{"schema_version": 1, "operations_each": 400, "put_us_per_call": 2236.5, "get_us_per_call": 2060.4, "body_bytes": 3110, "note": "one connection open+close per call, sqlite-vec loaded each time, on a local SSD; a GitHub list request takes ~0.3 s"}
+END 2026-12-01T00:33:56Z

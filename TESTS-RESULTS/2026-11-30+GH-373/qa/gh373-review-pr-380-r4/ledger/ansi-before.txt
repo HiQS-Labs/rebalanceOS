@@ -1,0 +1,30 @@
+F.                                                                       [100%]
+=================================== FAILURES ===================================
+___________________ test_every_command_in_the_plan_doc_runs ____________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x1076b3890>
+tmp_path = PosixPath('<review-dir>/review-pr-380/rebalanceOS/temp/pr-380/reviewer/pytest-of-<user>/pytest-21/test_every_command_in_the_plan0')
+
+    def test_every_command_in_the_plan_doc_runs(monkeypatch, tmp_path: Path) -> None:
+        _config(monkeypatch, tmp_path)
+        _quota_log_env(monkeypatch, tmp_path)
+        doc = _plan_doc().read_text(encoding="utf-8")  # found wherever the post-merge move puts it
+        commands = sorted(
+            set(re.findall(r"rebalance (?:config (?:get|set)-github-sync-[a-z-]+|github-quota-log)[^`\n]*", doc))
+        )
+    
+        assert len(commands) >= 8, commands  # stagger values, the rollback switch, the quota log, getters
+        for command in commands:
+            args = command.split()[1:]
+            if args[0] == "github-quota-log":
+                # An open-ended run would never return; check its options against the command's help.
+                help_text = runner.invoke(app, ["github-quota-log", "--help"]).output
+                for option in re.findall(r"--[a-z-]+", command):
+>                   assert option in help_text, (command, option)
+E                   AssertionError: ('rebalance github-quota-log --interval 60 --count 0', '--interval')
+E                   assert '--interval' in '\x1b[1m                                                                                \x1b[0m\n\x1b[1m \x1b[0m\x1b[1...   \x1b[2m│\x1b[0m\n\x1b[2m╰──────────────────────────────────────────────────────────────────────────────╯\x1b[0m\n\n'
+
+temp/pr-380/reviewer/test_pre_ansi.py:474: AssertionError
+=========================== short test summary info ============================
+FAILED temp/pr-380/reviewer/test_pre_ansi.py::test_every_command_in_the_plan_doc_runs
+1 failed, 1 passed, 26 deselected in 1.09s
