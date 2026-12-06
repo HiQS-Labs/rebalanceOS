@@ -19,7 +19,7 @@ phases: 1
 
 | What was just completed | What's next |
 |---|---|
-| Verified intake and inspected the existing timeline, Pulse writer, and Focus 5 launcher. | Independent plan review. |
+| Built and signed the app. Verified WebKit, zoom, synthetic Pulse/Haiku, startup errors, and shutdown. | Final independent review and qualification. |
 
 ## Scope
 
@@ -40,3 +40,14 @@ The new bundle can be removed independently and existing Forge entry points cont
 
 - Plan and final independent Codex review on the committed candidates.
 - Native bundle build and launch, timeline navigation and zoom behavior, synthetic backend checks, Rebalance qualification on the approved revision.
+
+
+## Forge cutover
+
+The separate Forge inventory traced the overview route, Paperclip preview, and
+active documentation. Cutover follows validation of this app. Verify Forge
+overview and the optional Paperclip demo/live callers separately. Both
+Paperclip paths import the Forge Flightdeck handler. Then update
+`web/flightdeck/README.md`, `addons/paperclip-dashboard/README.md` and the
+interface reference in Forge GH-1000. Keep the historical mockups and evidence.
+The active work and compatibility constraints are linked from Forge GH-1704.
