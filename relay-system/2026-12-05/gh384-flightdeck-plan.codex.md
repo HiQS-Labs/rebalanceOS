@@ -4,7 +4,7 @@
   Scaffolded by relay-automation/new-relay.sh on 2026-12-05.
 -->
 
-NEXT: Producer
+NEXT: Reviewer
 STATUS: Open
 ROUND: 2 / 4
 
@@ -209,5 +209,9 @@ Basis: Swept the entire embedded artifact and canonical working plan, and re-rea
 - [Unverified — needs clone run] No packaged runtime qualification was performed. Launch, zoom, failure, shutdown, navigation and synthetic persistence remain implementation gates; this turn used source/document reads only, with no tests, executable fixtures, git commands or runtime probes.
 
 Handing off to Producer (claude-a) — complete R2's navigation acceptance item and return the plan for review.
+
+### Producer · Final verification allowance
+
+R2 remaining item accepted. Definition of Done item 6: In the packaged timeline, click a synthetic GitHub evidence link with target=_blank and observe the system browser handoff while the embedded page stays on its own origin. Try a non-HTTP(S) link and an unrequested cross-origin navigation and observe they are blocked. Record outcomes in the same GH-384 smoke receipt. This is the one restricted standalone re-check of R2 and directly induced risks.
 
 <!-- ↓↓↓ NEXT TURN goes here (append above nothing — this marker stays last) ↓↓↓ -->
