@@ -230,4 +230,13 @@ Basis: Reviewed the entire embedded plan and canonical working plan, with this r
 
 Relay closed (Approved), no further turn needed. Producer implements the approved plan and retains delivery evidence against Setup's criteria plus the navigation supplement.
 
+
+### Attestation · relay-drive — 2026-12-06T01:55:16Z
+task: RELAY-gh384-flightdeck-plan
+reviewer: codex
+status: Approved
+reviewed-head: ef354a320ad3153b37c4814258b041b2e2011d21
+added-range: 27524+2740
+added-sha256: b1438bf0ccf97ee64abf559c55461c77e872b602cfb863be52a0982b1f79cd4b
+gate-run: undeclared
 <!-- ↓↓↓ NEXT TURN goes here (append above nothing — this marker stays last) ↓↓↓ -->
