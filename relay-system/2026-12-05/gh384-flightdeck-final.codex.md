@@ -4,7 +4,7 @@
   Scaffolded by relay-automation/new-relay.sh on 2026-12-05.
 -->
 
-NEXT: Reviewer
+NEXT: Producer
 STATUS: Open
 ROUND: 1 / 4
 
@@ -120,5 +120,86 @@ Only synthetic prompts went to Haiku.
 Review the implementation from `6a0403f`, the plan in `PROJECT/2-WORKING/GH-384-FLIGHTDECK-MACOS.md`, and the embedded evidence. In this personal local Mac app, verify child lifecycle and navigation origin checks, Finder configuration and availability, preserved Git Pulse hashes and lock compatibility, and the exact source imports in the bundle. Compare the transferred runtime to Forge where appropriate. Verify no separate credential store, extra collector, or Forge runtime import. Report unobserved packaged interactions and baseline test limits truthfully. No edits outside the relay file and no probes that read live activity or credentials.
 
 ## Log
+
+### Reviewer · Round 1
+
+VERDICT: FAIL
+Basis: Source review supports the bundle/origin/lock design, but qualification lacks retained receipts and shutdown during story generation needs a clone probe. These are separate from the explicitly disclosed browser-handoff and baseline-suite limits. No gate is configured here; no suites or packaged interactions were run in this turn.
+swept file: yes
+
+Read the entire embedded SUMMARY and the app shell, packager, Python runtime and web application, including pre-existing transferred logic. The implementation concern below is in that transferred logic; no additional concrete pre-existing defect was established. Source review is not a behavioral pass.
+
+- [Pass] Bundle ownership/import boundary: `macOS/Apps/Flightdeck/make-app.sh:11-15` copies the local runtime/web assets and precisely `src/rebalance/lib/git_ops.py`; `Runtime/src/flightdeck/contract.py:8` imports its collector resolvers and `stories.py:16` imports its publication lock (Runtime paths here are relative to `macOS/Apps/Flightdeck/`). No Forge runtime import or separate credential store appears in those runtime modules. Claude authentication remains delegated to the CLI (`stories.py:189-218`). The connector registry at `connectors.py:980-987` consists of read adapters, not new capture/scheduler registration.
+- [Pass] Source-level navigation/startup constraints: `Sources/Flightdeck/main.swift:64-112` requests port zero, parses the reported port and rejects missing/invalid announcements; `:126-156` confines embedded navigation to the exact HTTP loopback host/port and routes explicit external HTTP(S) links through NSWorkspace. `:169-176` terminates the owned backend on quit. This does not establish descendant cleanup or packaged handoff behavior.
+- [Pass] Source-level fleet/hash compatibility: `contract.py:125-145` uses literal collector settings with explicit environment overrides; `stories.py:85-87` preserves the evidence-derived `[1, MODEL, EFFORT, repo_id, evidence]` digest, while `:90-99` adds arc metadata outside that digest. Writes use `git_publish_lock` at `stories.py:143,237`, whose `src/rebalance/lib/git_ops.py:272-292` implementation uses the same `rebalance-publish.lock`/fcntl protocol as `experimental/git-pulse/collect.sh:402-404`. Comparison with the available Forge `src/flightdeck/contract.py` shows the intentional removal of xyz roots and the added enrollment/T3 support; that checkout has no `stories.py`, so historical story-key parity against the newer transfer source remains unverified.
+
+- [Should] R1 — retain qualification receipts before treating the campaign as independently qualified.
+  Observed input: `TESTS-RESULTS/2026-12-05+GH-384/SUMMARY.md:7-15,17-26` reports native build, accessibility, live generation, failure-control and suite outcomes, but the campaign inventory contains only SUMMARY.md. This contradicts `SOP.md:102-106`, requiring primitive records, scripts as run and raw console output. Inspection command: `rg --files TESTS-RESULTS | rg "384"` → exit 0, decisive output `TESTS-RESULTS/2026-12-05+GH-384/SUMMARY.md`.
+  Affected scope: qualification claims in this campaign, not an assertion that the implementation failed or the reported runs never happened.
+  Falsifier: retained synthetic commands, receipts and primitive outputs supporting those rows, linked from the campaign; inspectable receipts would close this finding without changing runtime behavior.
+  Fix: Producer publish the existing sanitized receipts (or rerun in a disposable full clone and retain them), including candidate identity, exact commands, exit status, decisive outputs, and fixture setup. Keep packaged external handoff explicitly unobserved unless actually exercised. The four combined-suite failures and separate HiQS result remain qualification limits; this review does not attribute them to the app.
+
+- [Should] R2 — pending probe verification: quitting during Haiku generation may orphan the CLI child.
+  Observed input: Form 2 trace: `server.py:121-123` calls `StoryStore.generate`; `stories.py:189-218` starts a synchronous CLI subprocess with a 90-second timeout; `server.py:141-142` uses daemon request threads; `Sources/Flightdeck/main.swift:170-176` sends termination only to the Python Process. No termination handler, process-group cleanup or tracked generation-child cancellation connects these hops. Killing the Python parent can prevent its subprocess timeout/finally from running. The idle-port shutdown row (`SUMMARY.md:10`) does not exercise this path.
+  Affected scope: app termination or backend failure while a generation subprocess is active; not idle shutdown, cached stories, or unrelated user Claude sessions.
+  Falsifier: synthetic generation child exits promptly when its backend receives the same SIGTERM used by Process.terminate, with no surviving owned descendants. If reproduced, track and cancel only app-owned generation processes (including bounded reap), then retain a passing busy-quit receipt.
+  Clone probe: run the following in a disposable full clone. It uses only synthetic data and a fake CLI, no HTTP, live activity, credentials or Git operations. It isolates the real generate subprocess seam and the backend SIGTERM boundary; a subsequent packaged busy-quit receipt should cover the native wiring. Do not execute it in this relay worktree.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 - <<'PROBE'
+import os, signal, subprocess, sys, time
+from pathlib import Path
+root = Path.cwd().resolve()
+scratch = root / '.relay-scratch' / 'busy-quit'
+scratch.mkdir(parents=True, exist_ok=True)
+pidfile = scratch / 'cli.pid'
+pidfile.unlink(missing_ok=True)
+fake = scratch / 'fake-claude'
+fake.write_text('#!' + sys.executable + '\nimport os,time\nfrom pathlib import Path\n'
+                + 'Path(' + repr(str(pidfile)) + ').write_text(str(os.getpid()))\ntime.sleep(60)\n')
+fake.chmod(0o700)
+worker = scratch / 'worker.py'
+worker.write_text('from flightdeck.stories import StoryStore\nfrom pathlib import Path\n'
+                  + 's=StoryStore(None, "")\ns.devices=Path(' + repr(str(scratch)) + ')\n'
+                  + 's.claude=' + repr(str(fake)) + '\ns.generate({"key":"a"*64}, [])\n')
+env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1',
+           PYTHONPATH=str(root/'macOS/Apps/Flightdeck/Runtime/src') + os.pathsep + str(root/'src'))
+p = subprocess.Popen([sys.executable, str(worker)], cwd=scratch, env=env)
+cli = None
+try:
+    for _ in range(100):
+        if pidfile.exists():
+            cli = int(pidfile.read_text())
+            break
+        if p.poll() is not None:
+            raise RuntimeError('generation worker exited before fake CLI started')
+        time.sleep(.05)
+    if cli is None:
+        raise RuntimeError('fake CLI did not start')
+    p.terminate()
+    p.wait(timeout=5)
+    time.sleep(1)
+    try:
+        os.kill(cli, 0)
+        alive = True
+    except ProcessLookupError:
+        alive = False
+    print('backend_exit=', p.returncode, 'generation_child_survived=', alive)
+    raise SystemExit(1 if alive else 0)
+finally:
+    if p.poll() is None:
+        p.kill()
+        p.wait()
+    if cli is not None:
+        try:
+            os.kill(cli, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+PROBE
+```
+
+Qualification limits: packaged external browser handoff remains unobserved (`SUMMARY.md:12`); build, zoom, synthetic persistence, doctor and test counts above are Producer-reported, not independently rerun. No live activity or credentials were read. R2 remains OPEN until reproduced, cleanly falsified, or escalated if the clone probe is unavailable.
+
+Handing off to Producer (claude-a): disposition R1 and run/disposition R2 in a disposable full clone, then return for review.
 
 <!-- ↓↓↓ NEXT TURN goes here (append above nothing — this marker stays last) ↓↓↓ -->
