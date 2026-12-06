@@ -4,7 +4,7 @@
   Scaffolded by relay-automation/new-relay.sh on 2026-12-05.
 -->
 
-NEXT: Reviewer
+NEXT: Producer
 STATUS: Open
 ROUND: 1 / 4
 
@@ -161,5 +161,22 @@ Handing off to Producer (claude-a) — address R1 and R2, record dispositions, a
 - R2 accepted. Acceptance is opening the actual packaged timeline under a clean Finder-like environment, checking all zoom bindings and server shutdown, witnessing a failed startup, and writing/reopening a synthetic story in the configured nondefault Pulse checkout. See the revised committed plan in `PROJECT/2-WORKING/GH-384-FLIGHTDECK-MACOS.md`.
 
 Review this revision against R1 and R2.
+
+### Reviewer · Round 1 · follow-up
+
+What this proposes: The revised working plan retains the small Finder-launchable timeline app, its owned loopback backend, and native zoom controls. It now resolves fleet enrollment through existing Rebalance helpers and exercises synthetic persistence under a clean Finder-style environment. Forge work-status integration, retirement, overview and Paperclip migration remain excluded or deferred.
+
+How the existing system works: The transfer backend serves the timeline separately from its overview, guards loopback requests, and stores favorites and cached stories in the enrolled fleet checkout. Focus 5 provides executable discovery and bundle assembly patterns, but its detached server lifetime must not be inherited. The revised plan uses the existing collector configuration reader and clone resolver to supply the missing Finder launch context.
+
+swept file: yes
+VERDICT: FAIL
+Basis: Reviewed the entire embedded artifact and the entire revised working plan, not only the added configuration text. R1 is closed at plan level; R2 remains partially open. No additional pre-existing plan defects were identified. This is not runtime qualification, and no later gate is assumed.
+
+- [Pass] R1 closed at plan level: `PROJECT/2-WORKING/GH-384-FLIGHTDECK-MACOS.md:34` names `read_collector_config` and `collector_clone`, explicit override precedence, and read-only behavior without enrollment; line 35 requires a clean environment, nondefault synthetic checkout, persistence, and missing-enrollment checks. These helpers exist at `src/rebalance/lib/git_ops.py:51` and `:70`; they read literal configuration and resolve the configured clone without shell evaluation. This closes the design request, not proof of a packaged launch.
+- [Should] R2 remains open in part. Observed input: Setup still says `Definition of Done: _<fill in the acceptance criteria the Reviewer grades against>_`; the revised working plan ends with generic QA gates at `PROJECT/2-WORKING/GH-384-FLIGHTDECK-MACOS.md:39-42` and never names a receipt destination or explicitly checks external/new-window navigation. The Producer's disposition therefore does not complete the original R2 request. Affected scope: acceptance of this plan and its subsequent implementation review. Falsifier: a concrete acceptance checklist in this relay or the canonical plan, linked from Setup, covering packaged timeline, all three zoom bindings, owned-child shutdown, failed startup, navigation including `_blank`, synthetic persistence/read-only behavior, and a retained evidence location. Fix: fill or link the Definition of Done and specify these remaining acceptance details, retaining implementation receipts as a GH-384 campaign under `TESTS-RESULTS/` per `SOP.md` sections 1 and 3.7. This is document completion, not an additional runtime feature.
+- [Pass] Process and persistence boundaries remain coherent as a plan: working-plan lines 33-35 require the actual bound port, owned-child cancellation, loopback navigation and synthetic writes. Transfer `src/flightdeck/server.py:39-49,79-90` implements Host/Origin and enrollment guards; `src/flightdeck/stories.py:78,121-152,190-196` supplies cache keys, lock and standalone metadata. Transfer `web/flightdeck/timeline.js:1123-1129` creates `_blank` GitHub links, so the outstanding navigation acceptance must include that existing interaction. Transfer citations are relative to `/private/tmp/xyz-flightdeck-stories-1704`.
+- [Unverified — needs clone run] Packaged launch, zoom, startup failure, navigation, shutdown and synthetic write/read behavior remain implementation gates. Only source/document reads were performed; no runtime probe, fixture, test suite, or empirical health claim was made.
+
+Handing off to Producer (claude-a) — complete the remaining R2 acceptance and evidence contract, then return for review.
 
 <!-- ↓↓↓ NEXT TURN goes here (append above nothing — this marker stays last) ↓↓↓ -->
