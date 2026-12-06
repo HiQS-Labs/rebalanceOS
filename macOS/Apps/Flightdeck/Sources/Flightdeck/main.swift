@@ -1,9 +1,14 @@
 import AppKit
+import AVFoundation
 import Darwin
 import WebKit
 
-final class Flightdeck: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
+final class Flightdeck: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate,
+                        WKScriptMessageHandlerWithReply, AVSpeechSynthesizerDelegate {
     private let webView = WKWebView()
+    private let synthesizer = AVSpeechSynthesizer()
+    private var speech: AVSpeechUtterance?
+    private var speechReply: ((Any?, String?) -> Void)?
     private let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 1200, height: 760),
         styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -22,6 +27,8 @@ final class Flightdeck: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
             source.resume()
             quitSignals.append(source)
         }
+        synthesizer.delegate = self
+        webView.configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "storySpeech")
         webView.navigationDelegate = self
         webView.uiDelegate = self
         let savedZoom = UserDefaults.standard.double(forKey: "pageZoom")
@@ -149,6 +156,48 @@ final class Flightdeck: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         return nil
     }
 
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url, isLocal(url) else {
+            replyHandler(nil, "Speech is available only in the Flightdeck window.")
+            return
+        }
+        if message.body is NSNull {
+            stopSpeech()
+            replyHandler(true, nil)
+            return
+        }
+        guard let text = message.body as? String, !text.isEmpty, text.utf16.count <= 2_000 else {
+            replyHandler(nil, "Invalid story summary.")
+            return
+        }
+        stopSpeech()
+        let utterance = AVSpeechUtterance(string: text)
+        speech = utterance
+        speechReply = replyHandler
+        synthesizer.speak(utterance)
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        if speech === utterance { finishSpeech() }
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        if speech === utterance { finishSpeech() }
+    }
+
+    private func finishSpeech() {
+        let reply = speechReply
+        speech = nil
+        speechReply = nil
+        reply?(true, nil)
+    }
+
+    private func stopSpeech() {
+        finishSpeech()
+        synthesizer.stopSpeaking(at: .immediate)
+    }
+
     private func isWebURL(_ url: URL) -> Bool { url.scheme == "https" || url.scheme == "http" }
 
     private func isLocal(_ url: URL) -> Bool {
@@ -170,6 +219,7 @@ final class Flightdeck: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     func applicationWillTerminate(_ notification: Notification) { stopBackend() }
 
     private func stopBackend() {
+        stopSpeech()
         let process = backend
         backend = nil
         port = nil
