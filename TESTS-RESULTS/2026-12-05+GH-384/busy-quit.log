@@ -1,0 +1,5 @@
+PASS native WebKit rendered a synthetic prompt card; all three zoom bindings and menu actions verified
+PASS quitting the signed app reaped the fake Haiku child
+2026-12-05 18:07:34,127 INFO flightdeck serving http://127.0.0.1:64939/flightdeck/
+2026-12-05 18:07:34,235 INFO flightdeck snapshot id=e635ee8f878f:1 repos=1 duration_ms=0
+2026-12-05 18:07:34,268 INFO flightdeck snapshot id=e635ee8f878f:2 repos=1 duration_ms=0

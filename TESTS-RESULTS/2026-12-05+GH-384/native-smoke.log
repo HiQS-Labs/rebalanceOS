@@ -1,0 +1,13 @@
+PASS native WebKit rendered a synthetic prompt card; all three zoom bindings and menu actions verified
+PASS activated the synthetic target=_blank evidence link in WebKit
+PASS packaged app displays invalid-interpreter error
+PASS native WebKit rendered a synthetic prompt card; all three zoom bindings and menu actions verified
+PASS native WebKit rendered a synthetic prompt card; all three zoom bindings and menu actions verified
+PASS external link reached the system browser dispatch seam
+PASS signed bundle, loopback timeline and two fixture lanes, discovered nondefault fleet, starred repo, real synthetic Haiku, standalone record, cache hit
+2026-12-05 18:07:23,387 INFO flightdeck serving http://127.0.0.1:64899/flightdeck/
+2026-12-05 18:07:23,441 INFO flightdeck snapshot id=f9103bbb9fbc:1 repos=1 duration_ms=0
+2026-12-05 18:07:23,497 INFO flightdeck snapshot id=f9103bbb9fbc:2 repos=1 duration_ms=0
+PASS app shutdown released the loopback port
+PASS packaged timeline still renders with Pulse writes disabled
+PASS Launch Services opened the signed bundle and loaded the native timeline
