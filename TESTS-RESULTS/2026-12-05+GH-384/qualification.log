@@ -1,0 +1,27 @@
+pytest tests/ -q (exit 0)
+2956 passed, 20 skipped, 171 subtests passed in 183.38s (0:03:03)
+pytest HiQS/tests -q (exit 0)
+163 passed, 1 skipped, 1 xfailed in 3.34s
+pytest tests/ HiQS/tests -q (exit 1, combined invocation)
+FAILED tests/test_conftest_quarantine.py::test_quarantine_active_before_expiry
+FAILED tests/test_conftest_quarantine.py::test_quarantine_boundary_exact_is_expired
+FAILED tests/test_conftest_quarantine.py::test_quarantine_expired_after_expiry
+FAILED tests/test_conftest_quarantine.py::test_quarantine_reason_carries_p13_elements
+4 failed, 3115 passed, 21 skipped, 1 xfailed, 171 subtests passed in 182.73s (0:03:02)
+rebalance doctor (nonzero, pre-implementation baseline)
+   ERROR   orphaned vectors:github — 4 orphaned vectors (est. 6144 bytes wasted)
+Health check found failures.
+PDDA (observe mode)
+
+PDDA run complete: 25 error(s) found, not blocking in observe mode — pdda-check-frontmatter pdda-check-status-table pdda-check-roadmap-coverage
+Run with PDDA_MODE=full (or .pdda-mode) once these are fixed, so they block.
+Local pre-push static qualification (exit 0)
+All checks passed!
+676 files already formatted
+script-inventory ratchet: clean (matches baseline)
+check_machine_paths: clean (0 machine-local path violations)
+sqlite gateway ratchet: clean (0 baseline file(s) matched exactly)
+banned-import ratchet: clean (29 baseline file(s) matched exactly)
+read-layer ratchet: clean (52 baseline site(s) matched exactly)
+near-duplicate canary: clean (7 baseline pair(s) matched exactly)
+pre-push gate: PASS (1s, logged)
