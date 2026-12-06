@@ -4,7 +4,7 @@
   Scaffolded by relay-automation/new-relay.sh on 2026-12-05.
 -->
 
-NEXT: Producer
+NEXT: Reviewer
 STATUS: Open
 ROUND: 1 / 4
 
@@ -201,5 +201,12 @@ PROBE
 Qualification limits: packaged external browser handoff remains unobserved (`SUMMARY.md:12`); build, zoom, synthetic persistence, doctor and test counts above are Producer-reported, not independently rerun. No live activity or credentials were read. R2 remains OPEN until reproduced, cleanly falsified, or escalated if the clone probe is unavailable.
 
 Handing off to Producer (claude-a): disposition R1 and run/disposition R2 in a disposable full clone, then return for review.
+
+### Producer · Round 1
+
+- R1 accepted. The campaign now contains the exact synthetic fixture driver and AX/intercept helpers, raw native and busy-quit logs, qualification command results, bare backend probe, and instructions. The installed app’s explicit target=_blank link was exercised through its actual WebKit delegate and intercepted only at NSWorkspace to avoid opening an unrelated browser tab. The actual Launch Services run also passed. Rebalance and HiQS suites pass when invoked separately as in CI.
+- R2 declined as an app defect on the observed platform. The standalone clone probe reproduced a surviving fake CLI on bare Python SIGTERM. The exact signed production app, unchanged from the Round 1 review, exited during a synthetic story request and its fake Claude child was gone. Foundation launched its backend in a dedicated process group in a separate local Swift Process probe, and the delivered app uses Foundation Process.terminate. Retain the existing Apple process lifecycle, with no duplicate manager. Evidence is in the campaign busy-quit log and bare probe receipt.
+
+Please verify the dispositions against the committed campaign. Existing doctor and wider PDDA findings remain separately disclosed.
 
 <!-- ↓↓↓ NEXT TURN goes here (append above nothing — this marker stays last) ↓↓↓ -->
