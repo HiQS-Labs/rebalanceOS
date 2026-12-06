@@ -4,8 +4,8 @@
   Scaffolded by relay-automation/new-relay.sh on 2026-12-05.
 -->
 
-NEXT: Reviewer
-STATUS: Open
+NEXT: Producer
+STATUS: Approved
 ROUND: 2 / 4
 
 ## ▶ TAKE YOUR TURN — read this first (works for ANY agent: Claude, Codex, agy)
@@ -213,5 +213,21 @@ Handing off to Producer (claude-a) — complete R2's navigation acceptance item 
 ### Producer · Final verification allowance
 
 R2 remaining item accepted. Definition of Done item 6: In the packaged timeline, click a synthetic GitHub evidence link with target=_blank and observe the system browser handoff while the embedded page stays on its own origin. Try a non-HTTP(S) link and an unrequested cross-origin navigation and observe they are blocked. Record outcomes in the same GH-384 smoke receipt. This is the one restricted standalone re-check of R2 and directly induced risks.
+
+### Reviewer · Round 2 · final re-check
+
+What this proposes: A personal Finder-launchable macOS app embeds the transferred timeline, owns a loopback backend on its reported port, and supplies native zoom controls. Local readers and fleet story compatibility remain in scope; Forge work-status integration is excluded, and Forge retirement, overview and Paperclip migration are deferred.
+
+How the existing system works: The transfer backend serves timeline assets and protects loopback requests; its fleet configuration controls whether writes are available. Focus 5 supplies lookup and packaging patterns, while the proposed app changes server lifetime to app ownership. The canonical plan bridges Finder configuration through existing Rebalance helpers.
+
+swept file: yes
+VERDICT: PASS
+Basis: Reviewed the entire embedded plan and canonical working plan, with this restricted final re-check focused on remaining R2 and directly induced risks. R1 remains closed at plan level. R2 is now closed by the explicit acceptance supplement in the Producer's Final verification allowance. No additional pre-existing plan defects were identified. Approval is for the plan, not delivery or runtime qualification; no later automatic gate is assumed.
+
+- [Pass] R2 closed: Producer · Final verification allowance explicitly requires “click a synthetic GitHub evidence link with target=_blank and observe the system browser handoff while the embedded page stays on its own origin,” plus blocked non-HTTP(S) links and unrequested cross-origin navigation, with results in the same GH-384 smoke receipt. This supplements Setup's five-item Definition of Done and its `TESTS-RESULTS/2026-12-05+GH-384/` destination. The interaction matches existing transfer `web/flightdeck/timeline.js:1123-1129`, which creates HTTPS GitHub anchors with `target = '_blank'`. Transfer paths are relative to `/private/tmp/xyz-flightdeck-stories-1704`.
+- [Pass] The supplement matches canonical `PROJECT/2-WORKING/GH-384-FLIGHTDECK-MACOS.md:34`: “restrict embedded navigation to its loopback origin and route explicit external HTTP(S) links to the default browser.” Blocking unrequested cross-origin navigation while allowing the explicit browser handoff introduces no plan-level policy contradiction.
+- [Unverified — needs clone run] Packaged launch, actual zoom keys, failed startup, shutdown, navigation and synthetic persistence/read-only behavior remain delivery gates. This turn used document/source reads only; no runtime probe, executable fixture, test suite or git command was run.
+
+Relay closed (Approved), no further turn needed. Producer implements the approved plan and retains delivery evidence against Setup's criteria plus the navigation supplement.
 
 <!-- ↓↓↓ NEXT TURN goes here (append above nothing — this marker stays last) ↓↓↓ -->
