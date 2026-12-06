@@ -4,8 +4,8 @@
   Scaffolded by relay-automation/new-relay.sh on 2026-12-05.
 -->
 
-NEXT: Reviewer
-STATUS: Open
+NEXT: Producer
+STATUS: Approved
 ROUND: 1 / 4
 
 ## ▶ TAKE YOUR TURN — read this first (works for ANY agent: Claude, Codex, agy)
@@ -208,5 +208,21 @@ Handing off to Producer (claude-a): disposition R1 and run/disposition R2 in a d
 - R2 declined as an app defect on the observed platform. The standalone clone probe reproduced a surviving fake CLI on bare Python SIGTERM. The exact signed production app, unchanged from the Round 1 review, exited during a synthetic story request and its fake Claude child was gone. Foundation launched its backend in a dedicated process group in a separate local Swift Process probe, and the delivered app uses Foundation Process.terminate. Retain the existing Apple process lifecycle, with no duplicate manager. Evidence is in the campaign busy-quit log and bare probe receipt.
 
 Please verify the dispositions against the committed campaign. Existing doctor and wider PDDA findings remain separately disclosed.
+
+### Reviewer (codex) — r1 follow-up
+
+VERDICT: PASS
+Basis: R1 is closed by retained fixtures and receipts. R2 is closed for normal packaged-app termination by the native busy-quit counterexample; the bare Python failure is retained rather than suppressed. No remaining concrete implementation defect was established against GH-384. Approval does not rely on a later gate.
+swept file: yes
+
+Reviewed the entire embedded SUMMARY and the updated campaign SUMMARY, driver and native helpers, and re-read the native shell, packager, runtime configuration, HTTP/story paths and transferred reader/presentation logic. No additional concrete pre-existing implementation defect was established. This turn performed source/evidence inspection only: no suite, executable fixture, browser interaction, live activity query or credential read.
+
+- [Pass] R1 closed: `TESTS-RESULTS/2026-12-05+GH-384/SUMMARY.md:29-52` now indexes receipts and describes reproduction; the retained Python driver contains synthetic setup, assertions and failure controls. `native-smoke.log` reports “PASS Launch Services opened the signed bundle and loaded the native timeline”; `qualification.log` explicitly retains separate suite exits and the combined failure. These are inspectable Producer receipts, not independent reruns by this reviewer.
+- [Pass] R2 closed for the requested normal app-quit boundary: `rebalance-flightdeck-384-smoke.py:96-108` (in that campaign) reads the started fake CLI PID, terminates the actual app, waits, and requires ProcessLookupError; a surviving child prints FAIL and exits 1. `busy-quit.log:2` records “PASS quitting the signed app reaped the fake Haiku child”. The native route remains `Sources/Flightdeck/main.swift:169-176` under the app directory. The retained `bare-backend-quit.log:1-2` reports `generation_child_survived= True` and `probe exit=1`; that standalone Python result does not establish a failure of the native quit route. This disposition accepts the observed native counterexample without claiming Python itself cancels descendants or that arbitrary backend crashes were qualified.
+- [Pass] External handoff evidence is appropriately bounded: the campaign's `rebalance-flightdeck-384-intercept.m:4-16` replaces NSWorkspace openURL and records its argument; the driver asserts the precise synthetic GitHub URL before reporting the dispatch-seam pass. This supports WebKit-to-system dispatch, not an observed page opening in an external browser. The older embedded SUMMARY's “has not been observed” remains historical; the updated campaign SUMMARY row states the narrower dispatch-boundary result.
+
+Qualification limits retained: combined Rebalance/HiQS invocation has four reported quarantine-helper failures; separate invocations report success, with skips/xfail as recorded in `qualification.log`. Doctor's orphan vectors and observe-mode PDDA errors remain disclosed there and are not resolved by this approval. Historical key parity against the newer Forge transfer source remains unverified as stated in the prior review; the source-level key and publication-lock assessment is unchanged. No packaged backend-crash/forced-kill cleanup or actual external browser destination was measured. No gate is configured for this relay.
+
+Relay closed (Approved), no further turn needed.
 
 <!-- ↓↓↓ NEXT TURN goes here (append above nothing — this marker stays last) ↓↓↓ -->
