@@ -225,4 +225,13 @@ Qualification limits retained: combined Rebalance/HiQS invocation has four repor
 
 Relay closed (Approved), no further turn needed.
 
+
+### Attestation · relay-drive — 2026-12-06T02:09:05Z
+task: RELAY-gh384-flightdeck-final
+reviewer: codex
+status: Approved
+reviewed-head: 8ac40fc5f5f5a4cdd2f94bd357c72ce519cf3769
+added-range: 19890+3315
+added-sha256: 571dd26572215c0652878e8909ecb10e5236cc7d0c40af139b9cab1589f8a25b
+gate-run: undeclared
 <!-- ↓↓↓ NEXT TURN goes here (append above nothing — this marker stays last) ↓↓↓ -->
